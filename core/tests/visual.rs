@@ -578,3 +578,32 @@ fn small_slips_are_accepted() {
     };
     assert_eq!(map.links[0].label, "");
 }
+
+/// The model copies these, so each one has to pass the real parser.
+#[test]
+fn every_example_in_the_tutor_rules_is_accepted() {
+    let rules = include_str!("../src/tutor_rules.md");
+    let first = |text: &str| -> Value {
+        let mut values = serde_json::Deserializer::from_str(text).into_iter();
+        values.next().unwrap().unwrap()
+    };
+    let examples: Vec<Value> = rules
+        .lines()
+        .filter_map(|line| line.strip_prefix("- "))
+        .filter(|line| line.starts_with("{\"type\""))
+        .map(first)
+        .collect();
+    assert_eq!(examples.len(), 6, "one for each type");
+    for example in &examples {
+        accept(example.clone());
+    }
+    // The sliders and readouts shown separately, added to the plot.
+    let mut plot = examples[0].clone();
+    for key in ["controls", "readouts"] {
+        let start = rules.find(&format!("`\"{key}\":")).unwrap() + 1;
+        let end = start + rules[start..].find('`').unwrap();
+        let fragment = first(&format!("{{{}}}", &rules[start..end]));
+        plot[key] = fragment[key].clone();
+    }
+    accept(plot);
+}

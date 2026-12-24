@@ -115,12 +115,16 @@ mod tests {
     use tutor_core::tutor::{Agent, Tutor, system_clock};
 
     fn app() -> Runtime<State> {
+        sized(980.0, 760.0)
+    }
+
+    fn sized(width: f32, height: f32) -> Runtime<State> {
         let app = App::new(AppSpec::<State> {
             poll: Some(state::poll),
             ..AppSpec::new("Fio", (980.0, 760.0), State::new, view::view)
         });
         let mut rt = app.headless_runtime(
-            (980.0, 760.0),
+            (width, height),
             Env {
                 system_dark: true,
                 scale: 1.0,
@@ -207,6 +211,46 @@ mod tests {
         assert_eq!(rt.state.picked, Some(1));
         press(&mut rt, "node-1");
         assert_eq!(rt.state.picked, None);
+    }
+
+    /// The size of the drawing that carries this label.
+    fn drawn(rt: &Runtime<State>, label: &str) -> [f32; 2] {
+        let mut all = rt.elements().into_iter();
+        let found = all
+            .find(|e| e.role != "text" && e.label.as_deref().is_some_and(|l| l.starts_with(label)));
+        let rect = found.unwrap_or_else(|| panic!("no {label}")).rect;
+        [rect[2], rect[3]]
+    }
+
+    #[test]
+    fn a_scene_takes_up_room_at_every_width() {
+        for width in [980.0, 760.0, 430.0] {
+            let mut rt = sized(width, 820.0);
+            for ask in [
+                Ask::Resume(1),
+                Ask::Known,
+                Ask::Answer("A sexta, a mais grossa".into()),
+            ] {
+                rt.state.ask(ask);
+                settle(&mut rt);
+            }
+            let [w, h] = drawn(&rt, "O Dó aberto");
+            assert!(w > 200.0 && h > 100.0, "{width}: {w}x{h}");
+        }
+    }
+
+    #[test]
+    fn an_open_stage_reads_its_explanation() {
+        let mut rt = app();
+        rt.state.ask(Ask::Resume(1));
+        settle(&mut rt);
+        let name = |rt: &Runtime<State>, key: &str| {
+            let stage = rt.elements().into_iter();
+            let mut stage = stage.filter(|e| e.key.as_deref() == Some(key));
+            stage.next().unwrap().accessible_name.unwrap_or_default()
+        };
+        assert!(name(&rt, "stage-0").contains("Os dedos seguram o Sol"));
+        assert!(!name(&rt, "stage-1").contains("Solte os dedos"));
     }
 
     struct Scripted {

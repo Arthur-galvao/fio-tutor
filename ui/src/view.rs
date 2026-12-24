@@ -439,7 +439,7 @@ fn lesson(s: &State, step: &Step, look: Look) -> El {
     let Some(shown) = &step.visual else {
         return page.child(words.w_full().child(action));
     };
-    let shown = visual(shown, &s.values, s.picked, look.narrow);
+    let shown = visual(shown, &s.values, s.picked, look.narrow, !look.wide);
     if look.wide {
         // Side by side, so the way on never leaves the screen.
         page.child(

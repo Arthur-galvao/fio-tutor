@@ -41,14 +41,14 @@ A visual is something to look at and move, drawn by the app from data; nothing y
 
 Every visual has `type` and `caption`, one sentence on what to notice. It is also read aloud to those who cannot see it. Types:
 
-- {"type":"plot","caption":"","x_label":"Meses","y_label":"R$","x_min":0,"x_max":24,"lines":[{"label":"Juros compostos","y":"100*(1+r/100)^x"}]}: 1 to 3 curves of `x`.
-- {"type":"bars","caption":"","unit":"kg","bars":[{"label":"A","value":3},{"label":"B","value":"2*k"}]}: 2 to 8 amounts.
-- {"type":"steps","caption":"","steps":[{"label":"Semente","text":"what happens here"}]}: 2 to 7 stages in order, opened one at a time.
-- {"type":"map","caption":"","nodes":[{"id":"sol","label":"Sol","text":"optional detail"}],"links":[{"from":"sol","to":"planta","label":"luz"}]}: 2 to 7 ideas and up to 10 arrows. Labels of 1 to 3 words.
-- {"type":"table","caption":"","columns":["","Mitose","Meiose"],"rows":[["Células","2","4"]]}: 2 to 4 columns, up to 6 rows, a few words per cell.
-- {"type":"scene","caption":"","marks":[{"shape":"line","x1":10,"y1":50,"x2":"10+c","y2":50,"arrow":true,"dashed":false,"tone":"accent"},{"shape":"circle","x":50,"y":30,"r":8,"filled":true},{"shape":"rect","x":1,"y":1,"w":10,"h":5},{"shape":"path","points":[[1,2],["c",4]],"closed":true},{"shape":"text","x":50,"y":10,"text":"A"}]}: any drawing, up to 40 marks, on a sheet 100 wide and 60 high with y going down. Text is centred on its point. `tone` is ink, soft, accent or cool. Use it for geometry, forces, chords, anatomy, maps of a place.
+- {"type":"plot","caption":"Cada mês sobe mais que o anterior","x_label":"Meses","y_label":"R$","x_min":0,"x_max":24,"lines":[{"label":"Juros compostos","y":"100*1.1^x"}]}: 1 to 3 curves of `x`.
+- {"type":"bars","caption":"B pesa o dobro de A","unit":"kg","bars":[{"label":"A","value":3},{"label":"B","value":"2*3"}]}: 2 to 8 amounts.
+- {"type":"steps","caption":"A planta nasce em etapas","steps":[{"label":"Semente","text":"what happens here"},{"label":"Broto","text":"what happens next"}]}: 2 to 7 stages in order, opened one at a time.
+- {"type":"map","caption":"A luz vem do Sol","nodes":[{"id":"sol","label":"Sol","text":"optional detail"},{"id":"planta","label":"Planta"}],"links":[{"from":"sol","to":"planta","label":"luz"}]}: 2 to 7 ideas and up to 10 arrows. Labels of 1 to 3 words.
+- {"type":"table","caption":"Compare o número de células","columns":["","Mitose","Meiose"],"rows":[["Células","2","4"]]}: 2 to 4 columns, up to 6 rows, a few words per cell.
+- {"type":"scene","caption":"A seta aponta para a direita","marks":[{"shape":"line","x1":10,"y1":50,"x2":"10+30","y2":50,"arrow":true,"dashed":false,"tone":"accent"},{"shape":"circle","x":50,"y":30,"r":8,"filled":true},{"shape":"rect","x":1,"y":1,"w":10,"h":5},{"shape":"path","points":[[1,2],[20,4]],"closed":true},{"shape":"text","x":50,"y":10,"text":"A"}]}: any drawing, up to 40 marks, on a sheet 100 wide and 60 high with y going down. Text is centred on its point. `tone` is ink, soft, accent or cool. Use it for geometry, forces, chords, anatomy, maps of a place.
 
-plot, bars and scene can move: `"controls":[{"name":"r","label":"Taxa ao mês","unit":"%","min":1,"max":20,"step":1,"start":10}]`, up to 2 sliders, and `"readouts":[{"label":"Depois de 12 meses","value":"100*(1+r/100)^12","unit":"R$"}]`, up to 3 live results. Any number may be a formula in quotes that uses the control names: + - * / ^ ( ), sin cos tan asin acos atan (radians) sqrt abs exp ln log10 floor ceil round min max, pi, e. Always write `*`. Use a point for decimals.
+plot, bars and scene can move: `"controls":[{"name":"r","label":"Taxa ao mês","unit":"%","min":1,"max":20,"step":1,"start":10}]`, up to 2 sliders, and `"readouts":[{"label":"Depois de 12 meses","value":"100*(1+r/100)^12","unit":"R$"}]`, up to 3 live results. Any number may be a formula in quotes that uses the control names: + - * / ^ ( ), sin cos tan asin acos atan (radians) sqrt abs exp ln log10 floor ceil round min max, pi, e. Always write `*`. Use a point for decimals. `x_min`, `x_max` and each control's `min`, `max`, `step`, `start` are plain numbers, never formulas.
 
 With a control, ask for a prediction before the person moves it, or give one thing to find by moving it. In a question, the visual must not show the answer.
 

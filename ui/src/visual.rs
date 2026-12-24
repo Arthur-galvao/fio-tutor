@@ -6,7 +6,9 @@ use rune::{
     Color, Drag, El, GridTrack, LineCap, Phase, Shape as Ink, StrokeStyle, TextStyle, Tx,
     canvas_with, col, el, row, text,
 };
-use tutor_core::visual::{Art, Bars, Control, Map, Mark, Plot, Shape, Stage, Table, Tone, Visual};
+use tutor_core::visual::{
+    Art, Bars, Control, Line, Map, Mark, Plot, Shape, Stage, Table, Tone, Visual,
+};
 
 use crate::look::{LABEL, SMALL, ink, ink_faint, ink_soft, night, rgb, thread};
 use crate::state::State;
@@ -40,9 +42,15 @@ fn line_look(i: usize) -> (Color, StrokeStyle) {
     }
 }
 
-pub fn visual(v: &Visual, values: &[f64], picked: Option<usize>, narrow: bool) -> El {
+pub fn visual(
+    v: &Visual,
+    values: &[f64],
+    picked: Option<usize>,
+    narrow: bool,
+    compact: bool,
+) -> El {
     let art = match &v.art {
-        Art::Plot(p) => plot(p, v, values),
+        Art::Plot(p) => plot(p, v, values, if compact { 112.0 } else { 200.0 }),
         Art::Bars(b) => bars(b, v, values),
         Art::Steps(stages) => steps(stages, picked),
         Art::Map(m) => map(m, picked, narrow),
@@ -145,7 +153,24 @@ fn amount(n: f64, unit: &str) -> String {
 /// The closest value the control allows.
 pub fn snapped(control: &Control, value: f64) -> f64 {
     let steps = ((value - control.min) / control.step).round();
-    (control.min + steps * control.step).clamp(control.min, control.max)
+    let grid = (control.min + steps * control.step).clamp(control.min, control.max);
+    // The top may sit between two steps and still has to be reachable.
+    if (control.max - value).abs() <= (value - grid).abs() {
+        control.max
+    } else {
+        grid
+    }
+}
+
+/// `by` steps up or down the grid, also from a top that is off it.
+fn stepped(control: &Control, value: f64, by: f64) -> f64 {
+    let at = (value - control.min) / control.step;
+    let from = if by > 0.0 {
+        (at + 1e-6).floor()
+    } else {
+        (at - 1e-6).ceil()
+    };
+    snapped(control, control.min + (from + by) * control.step)
 }
 
 fn slider(i: usize, control: &Control, value: f64) -> El {
@@ -160,6 +185,7 @@ fn slider(i: usize, control: &Control, value: f64) -> El {
             .shrink_by(1.0)
             .min_w(0.0)
     };
+    let grid = control.clone();
     let track = row()
         .key(format!("control-{i}"))
         .role("slider")
@@ -195,7 +221,7 @@ fn slider(i: usize, control: &Control, value: f64) -> El {
             s.turn_control(i, min + f64::from(along) * (max - min));
         })
         .on_step(move |s: &mut State, by, _: &mut Tx| {
-            s.turn_control(i, value + f64::from(by) * step);
+            s.turn_control(i, stepped(&grid, value, f64::from(by)));
         })
         .on_step_limit(move |s: &mut State, end, _: &mut Tx| {
             s.turn_control(i, if end { max } else { min });
@@ -256,7 +282,9 @@ fn span(mut seen: Vec<f64>) -> (f64, f64) {
         max = 0.0;
     }
     if max - min <= f64::EPSILON * max.abs().max(1.0) {
-        (min - 1.0, max + 1.0)
+        // Adding 1 to 1e20 changes nothing, so the margin grows with the value.
+        let margin = (max.abs() * 1e-3).max(1.0);
+        (min - margin, max + margin)
     } else {
         (min, max)
     }
@@ -278,51 +306,108 @@ fn ticks(min: f64, max: f64) -> Vec<f64> {
         .collect()
 }
 
-fn plot(p: &Plot, v: &Visual, values: &[f64]) -> El {
-    let xs: Vec<f64> = (0..=SAMPLES)
-        .map(|i| p.x_min + (p.x_max - p.x_min) * i as f64 / SAMPLES as f64)
-        .collect();
-    let curve = |line: &tutor_core::visual::Line, values: &[f64]| -> Vec<Option<f64>> {
-        let mut input = values.to_vec();
-        input.push(0.0);
-        xs.iter()
-            .map(|x| {
-                if let Some(last) = input.last_mut() {
-                    *last = *x;
-                }
-                line.y.at(&input)
-            })
-            .collect()
-    };
+/// Whether the curve breaks between two samples instead of merely rising fast.
+/// Halving the gap shrinks the rise of a continuous curve, never that of a jump.
+fn jumps(
+    y: &mut impl FnMut(f64) -> Option<f64>,
+    mut a: (f64, f64),
+    mut b: (f64, f64),
+    tall: f64,
+) -> bool {
+    let rise = (b.1 - a.1).abs();
+    // Small moves on one side of zero cannot mislead anyone.
+    if rise == 0.0 || (rise <= tall * 0.05 && (a.1 < 0.0) == (b.1 < 0.0)) {
+        return false;
+    }
+    for _ in 0..16 {
+        let x = (a.0 + b.0) / 2.0;
+        let Some(middle) = y(x) else {
+            return true;
+        };
+        if (middle - a.1).abs() > (b.1 - middle).abs() {
+            b = (x, middle);
+        } else {
+            a = (x, middle);
+        }
+    }
+    (b.1 - a.1).abs() > rise * 0.5
+}
+
+/// The unbroken stretches of a curve, as (sample, value). A gap or a jump in
+/// the formula is a gap in the line.
+fn runs(
+    mut y: impl FnMut(f64) -> Option<f64>,
+    x_min: f64,
+    x_max: f64,
+    tall: f64,
+) -> Vec<Vec<(usize, f64)>> {
+    let mut all = Vec::new();
+    let mut run: Vec<(usize, f64)> = Vec::new();
+    let mut before: Option<(f64, f64)> = None;
+    for i in 0..=SAMPLES {
+        let x = x_min + (x_max - x_min) * i as f64 / SAMPLES as f64;
+        let now = y(x).map(|value| (x, value));
+        let joined = match (before, now) {
+            (Some(a), Some(b)) => !jumps(&mut y, a, b, tall),
+            _ => false,
+        };
+        if !joined {
+            all.push(std::mem::take(&mut run));
+        }
+        if let Some((_, value)) = now {
+            run.push((i, value));
+        }
+        before = now;
+    }
+    all.push(run);
+    all.retain(|run| run.len() > 1);
+    all
+}
+
+/// `y` of `x` for one line with the controls as they are.
+fn curve<'a>(line: &'a Line, values: &[f64]) -> impl FnMut(f64) -> Option<f64> + use<'a> {
+    let mut input = values.to_vec();
+    input.push(0.0);
+    move |x| {
+        if let Some(last) = input.last_mut() {
+            *last = x;
+        }
+        line.y.at(&input)
+    }
+}
+
+fn plot(p: &Plot, v: &Visual, values: &[f64], tall: f32) -> El {
     let seen = reach(v, values)
         .iter()
-        .flat_map(|set| p.lines.iter().flat_map(|line| curve(line, set)))
-        .flatten()
+        .flat_map(|set| {
+            p.lines.iter().flat_map(|line| {
+                let y = curve(line, set);
+                (0..=SAMPLES)
+                    .map(|i| p.x_min + (p.x_max - p.x_min) * i as f64 / SAMPLES as f64)
+                    .filter_map(y)
+                    .collect::<Vec<_>>()
+            })
+        })
         .collect();
     let (low, high) = span(seen);
     let height = move |y: f64| (1.0 - (y - low) / (high - low)) as f32;
     let marks = ticks(low, high);
 
     let grid: Vec<f32> = marks.iter().map(|y| height(*y)).collect();
-    // A gap in the formula is a gap in the line.
     let strokes: Vec<(usize, Vec<[f32; 2]>)> = p
         .lines
         .iter()
         .enumerate()
         .flat_map(|(i, line)| {
-            let points: Vec<Option<[f32; 2]>> = curve(line, values)
+            runs(curve(line, values), p.x_min, p.x_max, high - low)
                 .into_iter()
-                .enumerate()
-                .map(|(at, y)| {
-                    // Far outside is as good as just outside, and draws safely.
-                    y.map(|y| [at as f32 / SAMPLES as f32, height(y).clamp(-1.0, 2.0)])
+                .map(move |run| {
+                    let points = run.into_iter().map(|(at, y)| {
+                        // Far outside is as good as just outside, and draws safely.
+                        [at as f32 / SAMPLES as f32, height(y).clamp(-1.0, 2.0)]
+                    });
+                    (i, points.collect())
                 })
-                .collect();
-            points
-                .split(Option::is_none)
-                .filter(|run| run.len() > 1)
-                .map(|run| (i, run.iter().copied().flatten().collect()))
-                .collect::<Vec<_>>()
         })
         .collect();
     let drawing = canvas_with(move |[w, h], _| {
@@ -346,7 +431,7 @@ fn plot(p: &Plot, v: &Visual, values: &[f64]) -> El {
     })
     .label(v.caption.clone())
     .w_full()
-    .h(200.0)
+    .h(tall)
     .clip_rounded(4.0);
 
     let faint = |words: String| text(words).font(TINY).color(ink_faint());
@@ -386,10 +471,10 @@ fn plot(p: &Plot, v: &Visual, values: &[f64]) -> El {
                 .gap(8.0)
                 .child(
                     // The scale stands beside the drawing, each value at its line.
-                    el().w(56.0).h(200.0).shrink_by(0.0).children(
+                    el().w(56.0).h(tall).shrink_by(0.0).children(
                         marks
                             .iter()
-                            .map(|y| faint(number(*y)).absolute(0.0, height(*y) * 200.0 - 8.0)),
+                            .map(|y| faint(number(*y)).absolute(0.0, height(*y) * tall - 8.0)),
                     ),
                 )
                 .child(el().grow(1.0).min_w(0.0).child(drawing)),
@@ -499,7 +584,11 @@ fn steps(stages: &[Stage], picked: Option<usize>) -> El {
             row()
                 .key(format!("stage-{i}"))
                 .role("button")
-                .label(stage.label.clone())
+                .label(if open && !stage.text.is_empty() {
+                    format!("{}. {}", stage.label, stage.text)
+                } else {
+                    stage.label.clone()
+                })
                 .expanded(open)
                 .focusable(true)
                 .w_full()
@@ -695,6 +784,8 @@ fn map(m: &Map, picked: Option<usize>, narrow: bool) -> El {
                         .font(SMALL)
                         .color(ink())
                         .align(rune::Align::Center)
+                        .w_full()
+                        .min_w(0.0)
                         .wrap()
                         .max_lines(2),
                 )
@@ -872,6 +963,8 @@ fn scene(marks: &[Mark], caption: &str, values: &[f64]) -> El {
     });
     el().w_full()
         .aspect_fit(100.0 / 60.0)
+        // The column has no height of its own to fit into.
+        .max_h(300.0)
         .clip_rounded(10.0)
         .child(drawing)
         .children(words)
@@ -897,6 +990,61 @@ mod tests {
         assert_eq!(amount(-2.5, "R$"), "−R$ 2,50");
         assert_eq!(amount(12.0, "%"), "12%");
         assert_eq!(amount(12.0, "kg"), "12 kg");
+    }
+
+    fn formula_line(y: &str) -> impl FnMut(f64) -> Option<f64> {
+        let visual = tutor_core::visual::parse(&serde_json::json!({
+            "type": "plot", "caption": "c", "x_min": -80, "x_max": 80,
+            "lines": [{"label": "a", "y": y}]
+        }))
+        .unwrap();
+        let Art::Plot(p) = visual.art else {
+            panic!("not a plot")
+        };
+        move |x| p.lines[0].y.at(&[x])
+    }
+
+    #[test]
+    fn a_curve_breaks_only_where_the_formula_jumps() {
+        let count = |y: &str, tall: f64| runs(formula_line(y), -80.0, 80.0, tall).len();
+        assert_eq!(count("1/(x-0.5)", 4.0), 2);
+        assert_eq!(count("1/(x-0.3)", 8.0), 2);
+        assert_eq!(count("floor(x/50)", 5.0), 4);
+        for steep in [
+            "x^3",
+            "exp(x/8)",
+            "(exp(4*x)-exp(-4*x))/(exp(4*x)+exp(-4*x))",
+        ] {
+            assert_eq!(count(steep, 2.0), 1, "{steep}");
+        }
+        assert_eq!(count("atan(50*x)", 3.0), 1);
+    }
+
+    #[test]
+    fn a_constant_huge_value_still_has_a_scale() {
+        for n in [1e20, -1e20, 1e300] {
+            let (low, high) = span(vec![n, n]);
+            assert!(low < n && n < high, "{low} {high}");
+        }
+    }
+
+    #[test]
+    fn a_slider_reaches_both_ends_off_the_step_grid() {
+        let c = Control {
+            name: "k".into(),
+            label: "K".into(),
+            unit: String::new(),
+            min: 0.0,
+            max: 10.0,
+            step: 3.0,
+            start: 0.0,
+        };
+        assert_eq!(snapped(&c, 10.0), 10.0);
+        assert_eq!(snapped(&c, 0.0), 0.0);
+        assert_eq!(snapped(&c, 9.2), 9.0);
+        assert_eq!(stepped(&c, 9.0, 1.0), 10.0);
+        assert_eq!(stepped(&c, 10.0, -1.0), 9.0);
+        assert_eq!(stepped(&c, 6.0, -1.0), 3.0);
     }
 
     #[test]
