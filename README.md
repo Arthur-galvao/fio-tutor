@@ -26,6 +26,7 @@ Em outras distribuições, baixe o **`fio-tutor-linux-x86_64.tar.gz`**, extraia 
 
 - Você diz o que quer aprender e quanto tempo tem.
 - O Fio explica um pedaço, pergunta e responde ao que você escreveu.
+- Quando ajuda, a explicação vem com um desenho ou gráfico que você pode mexer.
 - **Travou?** Ele dá uma pista em vez da resposta. **Já sabe?** Ele pula para algo mais difícil.
 - **Parar por hoje** guarda o seu lugar, sem punir quem some por uns dias.
 - As revisões voltam aos poucos, com limite por dia, e funcionam sem internet.

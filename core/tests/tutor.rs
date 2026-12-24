@@ -175,6 +175,32 @@ fn a_reply_in_the_wrong_format_is_corrected_once() {
 }
 
 #[test]
+fn a_visual_reaches_the_screen_and_a_broken_one_never_stops_the_lesson() {
+    let mut bench = Bench::new("lesson_visual");
+    let visual = bench.start().visual.expect("the first visual is right");
+    assert_eq!(visual.start_values(), [10.0]);
+    let question = bench.step(Ask::Continue);
+    assert_eq!(question.kind, Kind::Question);
+    assert!(question.visual.is_none());
+    assert!(
+        !bench
+            .prompts()
+            .contains("\"event\":\"fix_your_last_reply\""),
+        "a drawing is not worth a second request"
+    );
+    bench.answer("R$ 121");
+    let prompts = bench.prompts();
+    // The rules mention the field too; only an event has it as a key with a reason.
+    assert!(prompts.contains("\"visual_not_shown\":\"lines[0].y"));
+    bench.step(Ask::Deeper);
+    assert_eq!(
+        bench.prompts().matches("\"visual_not_shown\":").count(),
+        1,
+        "said once"
+    );
+}
+
+#[test]
 fn a_crash_keeps_the_place_and_the_same_request_works_again() {
     let mut bench = Bench::new("lesson_crash");
     bench.start();

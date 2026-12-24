@@ -1,7 +1,9 @@
 //! A scripted lesson. It never calls an AI, so anyone can look around, and the
 //! screens can be tested, without an account or any quota.
 
+use serde_json::{Value, json};
 use tutor_core::lesson::{Ask, Engine, Home, Kind, Reply, Step, Topic};
+use tutor_core::visual::{self, Visual};
 
 /// Which example lesson is running.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -102,6 +104,133 @@ fn check(lesson: Lesson, question: Question, text: &str) -> Option<bool> {
     })
 }
 
+fn with_visual(reply: Reply, visual: Option<Visual>) -> Reply {
+    match reply {
+        Reply::Step(step) => Reply::Step(Step { visual, ..step }),
+        other => other,
+    }
+}
+
+/// The same path a visual from the AI takes.
+fn checked(visual: &Value) -> Option<Visual> {
+    let visual = visual::parse(visual);
+    debug_assert!(visual.is_ok(), "{visual:?}");
+    visual.ok()
+}
+
+/// Goes with the explanation, so it must not show the answer to the quiz.
+fn explaining(lesson: Lesson) -> Option<Visual> {
+    checked(&match lesson {
+        Lesson::Interest => json!({
+            "type": "plot",
+            "caption": "Antes de mexer na taxa, tente prever: a distância entre as linhas aumenta ou diminui?",
+            "x_label": "Meses", "y_label": "R$", "x_min": 0, "x_max": 24,
+            "lines": [
+                {"label": "Juro sobre juro", "y": "100*(1+r/100)^x"},
+                {"label": "Juro só sobre os R$ 100", "y": "100*(1+r/100*x)"}
+            ],
+            "controls": [{"name": "r", "label": "Taxa por mês", "unit": "%",
+                "min": 1, "max": 15, "step": 1, "start": 10}],
+            "readouts": [
+                {"label": "Juro sobre juro, 24 meses", "value": "100*(1+r/100)^24", "unit": "R$"},
+                {"label": "Só sobre os R$ 100", "value": "100*(1+r/100*24)", "unit": "R$"}
+            ]
+        }),
+        Lesson::Guitar => json!({
+            "type": "steps",
+            "caption": "A contagem é a mesma do começo ao fim. Só a mão esquerda muda.",
+            "steps": [
+                {"label": "Tempos 1, 2 e 3", "text": "Os dedos seguram o Sol. A mão direita bate em cada tempo."},
+                {"label": "Tempo 4", "text": "Solte os dedos e bata as cordas soltas."},
+                {"label": "Tempo 1 de novo", "text": "Os dedos chegam no Dó e a contagem recomeça."}
+            ]
+        }),
+    })
+}
+
+/// Goes with the feedback, when seeing it adds something to the words.
+fn answering(lesson: Lesson, question: Question) -> Option<Visual> {
+    let months = |money: u32, months: u32| {
+        json!({
+            "type": "bars", "unit": "R$",
+            "caption": "Aumente os meses e veja quando a diferença começa a pesar.",
+            "bars": [
+                {"label": "Juro sobre juro", "value": format!("{money}*1.1^m")},
+                {"label": format!("Juro só sobre os R$ {money}"), "value": format!("{money}*(1+0.1*m)")}
+            ],
+            "controls": [{"name": "m", "label": "Meses", "min": 1, "max": 24, "step": 1, "start": months}],
+            "readouts": [{"label": "Diferença", "value": format!("{money}*1.1^m-{money}*(1+0.1*m)"), "unit": "R$"}]
+        })
+    };
+    checked(&match (lesson, question) {
+        (Lesson::Interest, Question::Quiz) => months(100, 2),
+        (Lesson::Interest, Question::Known) => months(200, 2),
+        (Lesson::Interest, Question::Review) => json!({
+            "type": "map",
+            "caption": "É uma volta: cada mês começa com um total maior.",
+            "nodes": [
+                {"id": "total", "label": "Dinheiro guardado", "text": "Começa em R$ 100. Depois de um mês, já são R$ 110."},
+                {"id": "juro", "label": "Juro do mês", "text": "São 10% do que está guardado agora, não do que você pôs no começo."},
+                {"id": "soma", "label": "Total maior", "text": "O juro entra no total. O mês seguinte parte daqui."}
+            ],
+            "links": [
+                {"from": "total", "to": "juro", "label": "rende"},
+                {"from": "juro", "to": "soma", "label": "soma"},
+                {"from": "soma", "to": "total", "label": "vira"}
+            ]
+        }),
+        (Lesson::Interest, Question::Deeper) => json!({
+            "type": "bars", "unit": "R$",
+            "caption": "Mude a taxa e os meses. O tempo ganha sempre?",
+            "bars": [
+                {"label": "Dobrar a taxa", "value": "100*(1+2*r/100)^m"},
+                {"label": "Dobrar o tempo", "value": "100*(1+r/100)^(2*m)"}
+            ],
+            "controls": [
+                {"name": "r", "label": "Taxa por mês", "unit": "%", "min": 1, "max": 15, "step": 1, "start": 10},
+                {"name": "m", "label": "Meses", "min": 1, "max": 12, "step": 1, "start": 10}
+            ]
+        }),
+        (Lesson::Guitar, Question::Known) => chord(),
+        (Lesson::Guitar, Question::Deeper) => json!({
+            "type": "table",
+            "caption": "Cada jeito treina uma parte diferente da troca.",
+            "columns": ["", "Bem devagar", "No ritmo"],
+            "rows": [
+                ["Você percebe", "O caminho de cada dedo", "Se chegou a tempo"],
+                ["Bom para", "Acertar o acorde", "Tocar a música inteira"],
+                ["Cuidado", "Não parar a contagem", "Não repetir o erro correndo"]
+            ]
+        }),
+        (Lesson::Interest, Question::Stuck)
+        | (Lesson::Guitar, Question::Quiz | Question::Review | Question::Stuck) => return None,
+    })
+}
+
+/// The open C chord as it is usually drawn: nut on top, sixth string at the left.
+fn chord() -> Value {
+    let line = |x1, y1, x2, y2| json!({"shape": "line", "tone": "soft", "x1": x1, "y1": y1, "x2": x2, "y2": y2});
+    let word = |x, y, text: &str, tone: &str| json!({"shape": "text", "tone": tone, "x": x, "y": y, "text": text});
+    let string = |i: i32| 30 + 8 * i;
+    let mut marks: Vec<Value> = (0..6).map(|i| line(string(i), 12, string(i), 54)).collect();
+    marks.extend((0..4).map(|i| line(30, 12 + 14 * i, 70, 12 + 14 * i)));
+    marks.extend([(1, 3), (2, 2), (4, 1)].map(|(at, fret)| {
+        json!({"shape": "circle", "tone": "accent", "filled": true,
+            "x": string(at), "y": 5 + 14 * fret, "r": 3.2})
+    }));
+    marks.extend([
+        word(string(0), 6, "×", "accent"),
+        word(string(3), 6, "○", "soft"),
+    ]);
+    marks.push(word(string(5), 6, "○", "soft"));
+    marks.extend((1..4).map(|fret| word(80, 5 + 14 * fret, &format!("casa {fret}"), "soft")));
+    json!({
+        "type": "scene",
+        "caption": "O Dó aberto. O × marca a sexta corda, que fica de fora; o ○, as que soam soltas.",
+        "marks": marks
+    })
+}
+
 impl Demo {
     pub fn topics() -> Vec<Topic> {
         [
@@ -173,6 +302,7 @@ impl Demo {
             kind,
             title: title.into(),
             body: owned(body),
+            visual: None,
             choices: owned(choices),
             path: owned(&path),
             at,
@@ -205,7 +335,8 @@ impl Demo {
         if fixed_example {
             body.insert(0, FIXED_EXAMPLE);
         }
-        self.step(Kind::Explain, 1, title, &body, &[])
+        let step = self.step(Kind::Explain, 1, title, &body, &[]);
+        with_visual(step, explaining(lesson))
     }
 
     fn question(&mut self, question: Question) -> Reply {
@@ -381,7 +512,8 @@ impl Demo {
             ),
         };
         let at = if question == Question::Deeper { 2 } else { 1 };
-        self.step(Kind::Feedback, at, title, &body, &[])
+        let step = self.step(Kind::Feedback, at, title, &body, &[]);
+        with_visual(step, answering(self.lesson, question))
     }
 
     /// Says only what the learner really saw.

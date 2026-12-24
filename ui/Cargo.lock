@@ -116,6 +116,7 @@ name = "fio"
 version = "0.1.0"
 dependencies = [
  "rune",
+ "serde_json",
  "tutor-core",
 ]
 

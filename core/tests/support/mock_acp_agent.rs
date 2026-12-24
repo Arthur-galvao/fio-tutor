@@ -6,7 +6,7 @@
 //! `unsupported`, `stubborn`, `hold`, `invalid_utf8`, `large`, `huge_line`,
 //! `drip`, `lifecycle`, `flood`, `blocked_stdin`, `tree`, `browser`, `late`,
 //! `auth_kept`, `lesson`, `lesson_muddled`, `lesson_crash`, `lesson_stall`,
-//! `auth_stall`.
+//! `lesson_visual`, `auth_stall`.
 
 use std::io::{BufRead, Write};
 use std::time::Duration;
@@ -260,7 +260,8 @@ fn main() {
                             }
                         }));
                     }
-                    "lesson" | "lesson_muddled" | "lesson_crash" | "lesson_stall" => {
+                    "lesson" | "lesson_muddled" | "lesson_crash" | "lesson_stall"
+                    | "lesson_visual" => {
                         let text = message["params"]["prompt"][0]["text"]
                             .as_str()
                             .unwrap_or_default();
@@ -281,7 +282,24 @@ fn main() {
                         if scenario == "lesson_muddled" && prompt_count == 1 {
                             text_update("Claro! Vamos aprender juntos.");
                         } else {
-                            text_update(&lesson_turn(text).to_string());
+                            let mut turn = lesson_turn(text);
+                            if scenario == "lesson_visual" {
+                                // The first one is right; the second has a formula nobody knows.
+                                let y = if prompt_count == 1 {
+                                    "100*(1+r/100)^x"
+                                } else {
+                                    "q*x"
+                                };
+                                if prompt_count < 3 {
+                                    turn["visual"] = json!({
+                                        "type": "plot", "caption": "Mexa na taxa.",
+                                        "x_min": 0, "x_max": 12, "lines": [{"label": "Total", "y": y}],
+                                        "controls": [{"name": "r", "label": "Taxa", "unit": "%",
+                                            "min": 0, "max": 20, "step": 1, "start": 10}]
+                                    });
+                                }
+                            }
+                            text_update(&turn.to_string());
                         }
                         finish_prompt(&mut prompt_id, "end_turn");
                     }

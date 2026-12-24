@@ -7,6 +7,7 @@ mod engine;
 mod look;
 mod state;
 mod view;
+mod visual;
 
 use rune::{App, AppSpec, ColorScheme, Waker};
 use state::State;
@@ -30,6 +31,14 @@ fn at(s: &mut State, ask: Ask) {
     s.now(ask);
 }
 
+/// The feedback for one answer in one of the example lessons.
+fn after(s: &mut State, lesson: usize, ask: Ask, answer: &str) {
+    ready(s);
+    s.now(Ask::Resume(lesson));
+    s.now(ask);
+    s.now(Ask::Answer(answer.into()));
+}
+
 fn main() {
     // Matches fio-tutor.desktop, so Linux docks show the right name and icon.
     rune::set_app_id("fio-tutor");
@@ -47,6 +56,20 @@ fn main() {
             ("answer", |s| at(s, Ask::Stuck)),
             ("feedback", |s| at(s, Ask::Answer("R$ 120".into()))),
             ("end", |s| at(s, Ask::Stop)),
+            ("bars", |s| after(s, 0, Ask::Known, "R$ 242")),
+            ("cycle", |s| {
+                ready(s);
+                s.now(Ask::Review);
+                s.now(Ask::Answer("R$ 121".into()));
+            }),
+            ("stages", |s| {
+                ready(s);
+                s.now(Ask::Resume(1));
+            }),
+            ("chord", |s| {
+                after(s, 1, Ask::Known, "A sexta, a mais grossa")
+            }),
+            ("table", |s| after(s, 1, Ask::Deeper, "Devagar")),
             ("trouble", |s| {
                 at(s, Ask::Stuck);
                 s.receive(Reply::Trouble(Trouble {
@@ -79,7 +102,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, Runtime};
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::Arc;
@@ -141,6 +164,49 @@ mod tests {
         assert_eq!(kind(&rt), Some(Kind::End));
         press(&mut rt, "leave");
         assert_eq!(kind(&rt), None);
+    }
+
+    #[test]
+    fn a_visual_answers_to_the_mouse_and_to_the_keyboard() {
+        let mut rt = app();
+        let go = |rt: &mut Runtime<State>, ask| {
+            rt.state.ask(ask);
+            settle(rt);
+        };
+        go(&mut rt, Ask::Resume(0));
+        assert_eq!(rt.state.values, [10.0]);
+        // The middle of 1 to 15.
+        press(&mut rt, "control-0");
+        assert_eq!(rt.state.values, [8.0]);
+        let (x, y) = rt.find("control-0").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 2_000.0, y);
+        rt.pointer_up(x + 2_000.0, y);
+        settle(&mut rt);
+        assert_eq!(rt.state.values, [15.0], "stops at the end of the track");
+        rt.key(KeyEvent {
+            key: Key::Left,
+            mods: Mods::default(),
+        });
+        settle(&mut rt);
+        assert_eq!(rt.state.values, [14.0]);
+        rt.state.turn_control(0, 7.4);
+        assert_eq!(rt.state.values, [7.0]);
+        rt.state.turn_control(9, 1.0);
+        assert_eq!(rt.state.values, [7.0], "there is no such control");
+
+        go(&mut rt, Ask::Resume(1));
+        assert_eq!(rt.state.picked, Some(0));
+        press(&mut rt, "stage-2");
+        assert_eq!(rt.state.picked, Some(2));
+
+        go(&mut rt, Ask::Review);
+        go(&mut rt, Ask::Answer("R$ 121".into()));
+        assert_eq!(rt.state.picked, None);
+        press(&mut rt, "node-1");
+        assert_eq!(rt.state.picked, Some(1));
+        press(&mut rt, "node-1");
+        assert_eq!(rt.state.picked, None);
     }
 
     struct Scripted {

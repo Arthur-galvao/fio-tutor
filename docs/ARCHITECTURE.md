@@ -31,6 +31,14 @@ A person who knows nothing about AI installs it, signs in with Google, and learn
 - Development uses the mock agent only; `ui` tests build it from `core/`. No real sign-in or lesson has been run yet.
   Never spend the owner's Antigravity quota.
 
+## Visuals
+- The AI attaches a JSON `visual` to a step: data, never code or markup. Six types: plot, bars, steps, map, table, scene;
+  plot, bars and scene take sliders and readouts.
+- `core/src/visual.rs` validates and bounds it, `core/src/tutor.rs` carries it, `ui/src/visual.rs` draws it natively.
+- Formulas are evaluated locally by a small arithmetic evaluator, so moving a slider uses no quota.
+- A bad visual is dropped and the step is still shown; the reason goes with the next event as `visual_not_shown`.
+- Inspired by the idea of [open-intelligent-ui](https://github.com/thesysdev/open-intelligent-ui) (MIT); none of its code is used.
+
 ## Runs on weak PCs (user requirement)
 - Glass and animated backdrop are on by default; without blur or transparency the sheet becomes nearly solid.
   The backdrop stops when unfocused, hidden, paused or under reduced motion.
