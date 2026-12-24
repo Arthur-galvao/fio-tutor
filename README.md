@@ -14,9 +14,9 @@ Quer só espiar? Na primeira tela, clique em **Ver uma aula de exemplo**: não p
 
 ## Baixar (Linux)
 
-Feito para o Ubuntu 22.04 ou mais novo, em computadores de 64 bits. Em sistemas parecidos, como o Mint, deve funcionar, mas ainda não testamos. Os arquivos do Linux aparecem na [página de versões](https://github.com/Arthur-galvao/fio-tutor/releases/latest) a partir da próxima versão.
+Feito para o Ubuntu 22.04 ou mais novo, em computadores de 64 bits. Em sistemas parecidos, como o Mint, deve funcionar, mas ainda não testamos.
 
-1. Baixe o arquivo que termina em **`.deb`**.
+1. Baixe o arquivo que termina em **`.deb`** na [página da versão mais recente](https://github.com/Arthur-galvao/fio-tutor/releases/latest).
 2. Dê dois cliques nele e clique em **Instalar**. Se não abrir um instalador, clique com o botão direito e escolha abrir com a loja de programas, ou abra o Terminal na pasta Downloads e rode `sudo apt install ./fio-tutor_*_amd64.deb`.
 3. Procure **Fio** no menu de programas.
 
