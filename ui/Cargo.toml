@@ -1,6 +1,6 @@
 [package]
 name = "fio"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 description = "A calm learning companion. Native UI in Rune."
@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 tutor-core = { path = "../core" }
+serde_json = "1"
 # Pinned: Rune is pre-release. `tooling` adds the headless --snap/--tree/--script flags.
 rune = { git = "https://github.com/anomalyco/rune", rev = "130fa719995d3356b1038ca363af55cd2adcdcf6", features = ["tooling"] }
 

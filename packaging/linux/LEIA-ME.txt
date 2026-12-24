@@ -1,0 +1,16 @@
+Fio para Linux (64 bits)
+
+Como abrir
+1. Extraia esta pasta.
+2. Abra o arquivo "fio-tutor" (dois cliques, ou ./fio-tutor no terminal).
+
+Se não abrir, faltam componentes do sistema. No Ubuntu, Mint e parecidos:
+
+  sudo apt install libvulkan1 mesa-vulkan-drivers libwayland-client0 libx11-6 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libfreetype6 xdg-utils wget
+
+Em outras distribuições, instale os pacotes equivalentes: Vulkan (loader e driver Mesa),
+Wayland ou X11, xkbcommon, fontconfig e FreeType. Precisa de glibc 2.35 ou mais nova.
+
+Para instalar com ícone no menu (Ubuntu, Debian, Mint), prefira o arquivo .deb.
+
+Licenças: LICENSE (Fio) e THIRD_PARTY_LICENSES.txt (componentes incluídos).

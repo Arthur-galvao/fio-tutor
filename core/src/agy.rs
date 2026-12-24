@@ -81,10 +81,19 @@ pub const INSTALL_COMMANDS: &[InstallCommand] = &[
     },
 ];
 
+/// Google's Unix command, made safe to run unattended: it falls back to `wget`
+/// (a default Ubuntu desktop may lack `curl`), and downloads the whole script
+/// before running it, so a failed or empty download is a failure.
+const UNIX_INSTALL: &str = r#"url=https://antigravity.google/cli/install.sh
+if command -v curl >/dev/null 2>&1; then script=$(curl -fsSL "$url") || exit 1
+else script=$(wget -qO- "$url") || exit 1
+fi
+[ -n "$script" ] || exit 1
+printf '%s\n' "$script" | bash"#;
+
 /// Run Google's own installer for this system and wait for it. Call this only
 /// after the user pressed a button that says so.
 pub fn install() -> Result<(), AgyError> {
-    let official = install_commands_for_current_os()[0];
     let mut command = if cfg!(windows) {
         let mut command = hidden_command(Path::new("powershell"));
         command.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]);
@@ -94,8 +103,13 @@ pub fn install() -> Result<(), AgyError> {
         command.arg("-c");
         command
     };
+    let script = if cfg!(windows) {
+        install_commands_for_current_os()[0].command
+    } else {
+        UNIX_INSTALL
+    };
     let status = command
-        .arg(official.command)
+        .arg(script)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -223,14 +237,14 @@ pub fn agy_version_with_timeout(path: &Path, timeout: Duration) -> Result<String
             }
             Ok(None) => {
                 kill_child(&mut child, tree.as_ref());
-                drop(tree);
+                ProcessTree::close(tree);
                 join_reader(stdout_reader);
                 join_reader(stderr_reader);
                 return Err(AgyError::Timeout { timeout });
             }
             Err(err) => {
                 kill_child(&mut child, tree.as_ref());
-                drop(tree);
+                ProcessTree::close(tree);
                 join_reader(stdout_reader);
                 join_reader(stderr_reader);
                 return Err(AgyError::Spawn(err));
@@ -242,7 +256,7 @@ pub fn agy_version_with_timeout(path: &Path, timeout: Duration) -> Result<String
     if let Some(tree) = &tree {
         let _ = tree.kill();
     }
-    drop(tree);
+    ProcessTree::close(tree);
     let stdout = join_reader(stdout_reader);
     let stderr = join_reader(stderr_reader);
 
@@ -350,6 +364,38 @@ mod tests {
         }
         assert!(INSTALL_COMMANDS.iter().any(|c| c.os == InstallOs::Windows));
         assert!(INSTALL_COMMANDS.iter().any(|c| c.os == InstallOs::Linux));
+    }
+
+    /// Runs the Unix install script with only the given fake tools on `PATH`.
+    #[cfg(unix)]
+    fn run_install_with(tools: &[(&str, &str)]) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for (name, body) in tools {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::process::Command::new("/bin/sh")
+            .args(["-c", UNIX_INSTALL])
+            .env("PATH", dir.path())
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_install_needs_a_downloaded_script() {
+        // Succeeds only when it receives the downloaded script.
+        let bash = ("bash", r#"read -r line && [ "$line" = installer ]"#);
+        let ok = "echo installer";
+        assert!(run_install_with(&[("curl", ok), bash]));
+        assert!(run_install_with(&[("wget", ok), bash]));
+        assert!(!run_install_with(&[("curl", "exit 22"), bash]));
+        assert!(!run_install_with(&[("wget", "exit 4"), bash]));
+        assert!(!run_install_with(&[("curl", "true"), ("bash", "true")]));
+        assert!(!run_install_with(&[("bash", "true")]));
     }
 
     #[test]

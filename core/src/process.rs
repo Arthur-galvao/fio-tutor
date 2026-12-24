@@ -6,6 +6,7 @@
 use std::io;
 use std::path::Path;
 use std::process::{Child, Command};
+use std::time::Duration;
 
 /// A command for `program` that never opens a console window on Windows.
 ///
@@ -47,9 +48,25 @@ impl ProcessTree {
         })
     }
 
+    /// Give up the handle once the tree is dealt with. Windows closes the job,
+    /// which kills any survivor; Unix has nothing to release.
+    pub(crate) fn close(_tree: Option<Self>) {}
+
     /// Kill the child's whole process tree. Idempotent.
     pub(crate) fn kill(&self) -> io::Result<()> {
         self.inner.kill()
+    }
+
+    /// Kill the tree, then wait up to `limit` for it to be gone. Reap the
+    /// direct child first: on Unix a killed process stays visible until its
+    /// parent collects it, and the orphans' new parent takes a moment.
+    pub(crate) fn kill_and_wait(&self, limit: Duration) -> io::Result<()> {
+        self.inner.kill()?;
+        #[cfg(unix)]
+        self.inner.wait_gone(limit);
+        #[cfg(windows)]
+        let _ = limit;
+        Ok(())
     }
 }
 
@@ -161,6 +178,8 @@ mod imp {
 mod imp {
     use std::io;
     use std::process::Child;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     #[derive(Debug)]
     pub(super) struct Tree {
@@ -187,6 +206,14 @@ mod imp {
                 Ok(())
             } else {
                 Err(err)
+            }
+        }
+
+        pub(super) fn wait_gone(&self, limit: Duration) {
+            let deadline = Instant::now() + limit;
+            // SAFETY: signal 0 only asks whether the group still has members.
+            while unsafe { libc::kill(-self.pgid, 0) } == 0 && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
             }
         }
     }

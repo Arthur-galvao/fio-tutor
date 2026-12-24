@@ -42,6 +42,8 @@ const CONTROL_RESERVE: usize = 64;
 const EVENT_QUEUE_CAPACITY: usize = 1024;
 const CANCEL_ENQUEUE_TIMEOUT: Duration = Duration::from_secs(1);
 const SHUTDOWN_POLL: Duration = Duration::from_millis(10);
+/// How long killed descendants get to disappear before shutdown returns.
+const TREE_EXIT_WAIT: Duration = Duration::from_millis(500);
 
 /// How to launch and talk to `agy acp`.
 #[derive(Debug, Clone)]
@@ -719,7 +721,11 @@ impl AcpClient {
 
         // Also kill descendants that may still hold stdout/stdin open after
         // the child itself exited.
-        let owned = self.tree.take().map(|tree| tree.kill()).is_some();
+        let owned = self
+            .tree
+            .take()
+            .map(|tree| tree.kill_and_wait(TREE_EXIT_WAIT))
+            .is_some();
         // A surviving browser may hold the pipes open, so after a sign-in the
         // two threads are left to end by themselves instead of being joined.
         for thread in [self.writer.take(), self.reader.take()] {

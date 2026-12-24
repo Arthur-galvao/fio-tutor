@@ -4,10 +4,12 @@ use rune::{TextEdit, Tx, WakeKey, Waker};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use tutor_core::lesson::{Ask, Engine, Home, Reply, Step, Topic, Trouble};
+use tutor_core::visual::Art;
 
 use crate::backdrop::Backdrop;
 use crate::demo::Demo;
 use crate::engine::Worker;
+use crate::visual::snapped;
 
 const REPLY: WakeKey = WakeKey::new(0x6669_6f02);
 /// The demo answers after a beat, so the waiting state can be seen.
@@ -34,6 +36,10 @@ pub struct State {
     pub topic: TextEdit,
     pub answer: TextEdit,
     pub minutes: u8,
+    /// Where the learner left each control of the visual.
+    pub values: Vec<f64>,
+    /// The open stage or idea of the visual.
+    pub picked: Option<usize>,
     /// Counts page changes, so each page enters as its own element.
     pub page: u32,
     pub backdrop: Backdrop,
@@ -56,6 +62,8 @@ impl State {
             topic: TextEdit::new(""),
             answer: TextEdit::new(""),
             minutes: 5,
+            values: Vec::new(),
+            picked: None,
             page: 0,
             // A window opens focused; later changes arrive through the view.
             backdrop: Backdrop::default(),
@@ -185,6 +193,19 @@ impl State {
         }
     }
 
+    pub fn turn_control(&mut self, i: usize, value: f64) {
+        let visual = self.step.as_ref().and_then(|step| step.visual.as_ref());
+        let control = visual.and_then(|v| v.controls.get(i));
+        if let (Some(control), Some(now)) = (control, self.values.get_mut(i)) {
+            *now = snapped(control, value);
+        }
+    }
+
+    /// Opens a part of the visual, or closes it when it is already open.
+    pub fn pick(&mut self, i: usize) {
+        self.picked = (self.picked != Some(i)).then_some(i);
+    }
+
     /// Back to the first screen.
     pub fn leave(&mut self) {
         self.step = None;
@@ -215,6 +236,10 @@ impl State {
                 }
             }
             Reply::Step(step) => {
+                let visual = step.visual.as_ref();
+                self.values = visual.map(|v| v.start_values()).unwrap_or_default();
+                // A sequence opens at its first stage; a map waits for a choice.
+                self.picked = visual.and_then(|v| matches!(v.art, Art::Steps(_)).then_some(0));
                 self.step = Some(step);
                 self.trouble = None;
                 self.answer = TextEdit::new("");

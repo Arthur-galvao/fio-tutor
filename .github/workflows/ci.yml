@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: "1.100.1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$env:RUSTUP_TOOLCHAIN" --profile minimal -c clippy,rustfmt
+      - run: cargo fmt --manifest-path core/Cargo.toml --check
+        if: ${{ !cancelled() }}
+      - run: cargo fmt --manifest-path ui/Cargo.toml --check
+        if: ${{ !cancelled() }}
+      - run: cargo clippy --manifest-path core/Cargo.toml --all-targets --locked -- -D warnings
+        if: ${{ !cancelled() }}
+      - run: cargo test --manifest-path core/Cargo.toml --locked
+        if: ${{ !cancelled() }}
+      - run: cargo clippy --manifest-path ui/Cargo.toml --all-targets --locked -- -D warnings
+        if: ${{ !cancelled() }}
+      - run: cargo test --manifest-path ui/Cargo.toml --locked
+        if: ${{ !cancelled() }}
+
+  linux:
+    # The oldest supported Ubuntu, so the binary only needs its glibc.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: System packages (Mesa lavapipe draws without a GPU)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev \
+            libfontconfig1 libfreetype6 libx11-6 libxcb1 \
+            xvfb xauth openbox xdotool wmctrl imagemagick
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c clippy,rustfmt
+      - run: cargo fmt --manifest-path core/Cargo.toml --check
+        if: ${{ !cancelled() }}
+      - run: cargo fmt --manifest-path ui/Cargo.toml --check
+        if: ${{ !cancelled() }}
+      - run: cargo clippy --manifest-path core/Cargo.toml --all-targets --locked -- -D warnings
+        if: ${{ !cancelled() }}
+      - run: cargo test --manifest-path core/Cargo.toml --locked
+        if: ${{ !cancelled() }}
+      - run: cargo clippy --manifest-path ui/Cargo.toml --all-targets --locked -- -D warnings
+        if: ${{ !cancelled() }}
+      - run: cargo test --manifest-path ui/Cargo.toml --locked
+        if: ${{ !cancelled() }}
+      - id: build
+        if: ${{ !cancelled() }}
+        run: cargo build --manifest-path ui/Cargo.toml --release --locked
+      - name: Render check
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install pillow
+          "$RUNNER_TEMP/venv/bin/python" ui/check_render.py ui/target/release/fio
+      - name: Smoke test with the real window
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" bash tools/linux_smoke.sh ui/target/release/fio smoke.png
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linux-window
+          path: smoke.png
+          if-no-files-found: ignore
+      - run: bash packaging/linux/build.sh ui/target/release/fio dist
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fio-tutor-linux
+          path: dist/
+          if-no-files-found: error
+
+  install:
+    needs: linux
+    runs-on: ubuntu-latest
+    # A bare system: only what the package declares gets installed.
+    container: ubuntu:24.04
+    timeout-minutes: 20
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: fio-tutor-linux
+          path: dist
+      - name: Install the .deb
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ./dist/fio-tutor_*_amd64.deb
+      - name: Libraries are all there
+        run: |
+          if ldd /usr/bin/fio-tutor | grep 'not found'; then exit 1; fi
+          # Loaded at run time, so ldd does not list them.
+          for lib in libvulkan.so.1 libwayland-client.so.0 libX11.so.6 libxcb.so.1 libxkbcommon.so.0 \
+                     libxkbcommon-x11.so.0 libfontconfig.so.1 libfreetype.so.6; do
+            ldconfig -p | grep -F "$lib " || { echo "missing $lib"; exit 1; }
+          done
+      - name: Draw a frame with only the declared dependencies
+        run: fio-tutor --snap /tmp/snap.png --scene install --size 980x760 --scale 1 --theme dark
+      - name: Open the installed app
+        run: |
+          apt-get install -y --no-install-recommends xvfb xauth openbox xdotool wmctrl imagemagick
+          xvfb-run -a -s "-screen 0 1280x1024x24" bash tools/linux_smoke.sh /usr/bin/fio-tutor /tmp/smoke.png

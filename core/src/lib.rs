@@ -17,5 +17,6 @@ pub mod protocol;
 pub mod schedule;
 pub mod store;
 pub mod tutor;
+pub mod visual;
 
 mod process;

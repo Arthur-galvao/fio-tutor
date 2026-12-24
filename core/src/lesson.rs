@@ -1,5 +1,7 @@
 //! What a screen can ask for, and what it gets back.
 
+use crate::visual::Visual;
+
 /// Whether the tutor can reach the learner's own Antigravity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {
@@ -18,11 +20,12 @@ pub enum Kind {
 }
 
 /// One screen of a lesson.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub kind: Kind,
     pub title: String,
     pub body: Vec<String>,
+    pub visual: Option<Visual>,
     /// Empty means a free answer.
     pub choices: Vec<String>,
     pub path: Vec<String>,
@@ -72,7 +75,9 @@ pub struct Trouble {
     pub body: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+// One reply exists at a time, so its size does not matter.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Reply {
     Home(Home),
     Step(Step),

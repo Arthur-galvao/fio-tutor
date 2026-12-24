@@ -10,6 +10,7 @@ use crate::look::{
     thread,
 };
 use crate::state::State;
+use crate::visual::visual;
 use tutor_core::lesson::{Ask, Engine, Kind, Step, Trouble};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -33,11 +34,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             Transition::opacity().combined(Transition::offset(0.0, 14.0)),
             Transition::opacity().combined(Transition::blur(3.0)),
         ));
+    let beside = look.wide
+        && s.trouble.is_none()
+        && s.step.as_ref().is_some_and(|step| step.visual.is_some());
     let sheet = look
         .glass(col(), 30.0)
         .key("sheet")
         .w_full()
-        .max_w(600.0)
+        .max_w(if beside { 960.0 } else { 600.0 })
         .shrink_by(0.0)
         .padding(if look.narrow { 24.0 } else { 38.0 })
         .motion(motion::CALM)
@@ -367,13 +371,13 @@ fn review(count: usize) -> El {
 }
 
 fn lesson(s: &State, step: &Step, look: Look) -> El {
-    let page = col()
+    let progress = progress(
+        &step.path,
+        step.at,
+        s.busy().then_some("Pensando no próximo passo…"),
+    );
+    let words = col()
         .gap(14.0)
-        .child(progress(
-            &step.path,
-            step.at,
-            s.busy().then_some("Pensando no próximo passo…"),
-        ))
         .child(title(&step.title))
         .children(step.body.iter().map(|words| paragraph(words)));
     let action = match step.kind {
@@ -430,7 +434,24 @@ fn lesson(s: &State, step: &Step, look: Look) -> El {
                 .on_press(|s: &mut State| s.ask(Ask::Continue)),
         ),
     };
-    page.child(action.pt(if look.short { 4.0 } else { 10.0 }))
+    let action = action.pt(if look.short { 4.0 } else { 10.0 });
+    let page = col().gap(14.0).child(progress);
+    let Some(shown) = &step.visual else {
+        return page.child(words.w_full().child(action));
+    };
+    let shown = visual(shown, &s.values, s.picked, look.narrow, !look.wide);
+    if look.wide {
+        // Side by side, so the way on never leaves the screen.
+        page.child(
+            row()
+                .w_full()
+                .gap(30.0)
+                .child(words.w(0.0).grow(1.0).child(action))
+                .child(col().w(0.0).grow(1.15).child(shown)),
+        )
+    } else {
+        page.child(words.w_full()).child(shown).child(action)
+    }
 }
 
 /// Ways to bend the lesson, always in the same place.

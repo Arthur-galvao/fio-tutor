@@ -18,6 +18,7 @@ use crate::lesson::{Ask, Engine, Home, Kind, Reply, Step, Topic, Trouble};
 use crate::protocol::extract_json;
 use crate::schedule::{Rating, days_between, next_review};
 use crate::store::{DueItem, NewAttempt, Store, StoreError};
+use crate::visual::{self, Visual};
 
 /// The most questions one review offers, however many are waiting.
 pub const REVIEW_CAP: usize = 5;
@@ -79,6 +80,11 @@ struct Turn {
     check: Option<Check>,
     #[serde(default)]
     next: String,
+    #[serde(default)]
+    visual: Option<Value>,
+    /// `visual` once it passed the checks.
+    #[serde(skip)]
+    drawn: Option<Visual>,
 }
 
 /// What a question tests, in a form that still makes sense days later.
@@ -127,6 +133,9 @@ struct Link {
     session_id: String,
     /// The agent has not been told the rules and the place yet.
     fresh: bool,
+    /// What was wrong with the last visual. It goes along with the next event,
+    /// so a mistake in a drawing never costs a round trip.
+    visual_problem: Option<String>,
 }
 
 /// Why no step came back.
@@ -349,6 +358,7 @@ impl<A: Agent> Tutor<A> {
             client,
             session_id,
             fresh: true,
+            visual_problem: None,
         });
         Ok(())
     }
@@ -396,6 +406,12 @@ impl<A: Agent> Tutor<A> {
         accept: impl Fn(&Turn) -> Result<(), String>,
     ) -> Result<Turn, Fail> {
         self.connect()?;
+        let mut event = event.clone();
+        if let Some(link) = &mut self.link
+            && let Some(problem) = link.visual_problem.take()
+        {
+            event["visual_not_shown"] = json!(problem);
+        }
         let mut text = event.to_string();
         if let Some(link) = &mut self.link
             && std::mem::take(&mut link.fresh)
@@ -421,8 +437,19 @@ impl<A: Agent> Tutor<A> {
         for _ in 0..2 {
             let reply = self.say(&text)?;
             let problem = match extract_json::<Turn>(&reply) {
-                Ok(turn) => match well_formed(&turn).and_then(|()| accept(&turn)) {
-                    Ok(()) => return Ok(turn),
+                Ok(mut turn) => match well_formed(&turn).and_then(|()| accept(&turn)) {
+                    Ok(()) => {
+                        match turn.visual.take().map(|raw| visual::parse(&raw)) {
+                            Some(Ok(visual)) => turn.drawn = Some(visual),
+                            Some(Err(problem)) => {
+                                if let Some(link) = &mut self.link {
+                                    link.visual_problem = Some(problem);
+                                }
+                            }
+                            None => {}
+                        }
+                        return Ok(turn);
+                    }
                     Err(problem) => problem,
                 },
                 Err(err) => err.repair_hint().to_owned(),
@@ -623,6 +650,7 @@ impl<A: Agent> Tutor<A> {
             kind: Kind::End,
             title: "Seu lugar está guardado".into(),
             body: vec![format!("Quando voltar, começamos por: {}", lesson.next)],
+            visual: None,
             choices: Vec::new(),
             path: lesson.step.path.clone(),
             at: lesson.step.at,
@@ -770,6 +798,7 @@ impl Turn {
             },
             title: self.title.trim().to_owned(),
             body: self.body.clone(),
+            visual: self.drawn.clone(),
             choices: self.choices.clone(),
             path: self.path.clone(),
             at: self.at,
@@ -861,6 +890,7 @@ fn review_step(review: &Review, title: String, body: Vec<String>, choices: &[&st
         kind: Kind::Question,
         title,
         body,
+        visual: None,
         choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
         path: vec!["Relembrar".into(); review.queue.len()],
         at: review.at,
@@ -878,6 +908,7 @@ fn review_end(done: usize, total: usize) -> Reply {
         kind: Kind::End,
         title: "Por hoje é isso".into(),
         body: vec![body],
+        visual: None,
         choices: Vec::new(),
         path: vec!["Relembrar".into(); total.max(1)],
         at: done.min(total.max(1) - 1),

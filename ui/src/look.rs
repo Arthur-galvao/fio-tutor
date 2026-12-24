@@ -45,6 +45,8 @@ pub const TITLE: TextStyle = TextStyle::new(27.0, 600.0).lh(35.0).tracking(-0.4)
 #[derive(Clone, Copy)]
 pub struct Look {
     pub narrow: bool,
+    /// Room for a visual beside the words.
+    pub wide: bool,
     pub short: bool,
     clear: bool,
     blur: bool,
@@ -55,6 +57,7 @@ impl Look {
         let clear = !cx.system_reduced_transparency();
         Self {
             narrow: cx.window_width() < 600.0,
+            wide: cx.window_width() >= 900.0,
             short: cx.window_height() < 620.0,
             clear,
             blur: clear && cx.blur_allowed(),
