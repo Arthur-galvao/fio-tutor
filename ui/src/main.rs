@@ -1,0 +1,342 @@
+#![forbid(unsafe_code)]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod backdrop;
+mod demo;
+mod engine;
+mod look;
+mod state;
+mod view;
+
+use rune::{App, AppSpec, ColorScheme, Waker};
+use state::State;
+use std::time::Duration;
+use tutor_core::lesson::{Ask, Engine, Reply, Trouble};
+
+fn ready(s: &mut State) {
+    s.now(Ask::Home);
+}
+
+/// A real window talks to the real tutor. `FIO_DEMO=1` keeps the scripted one.
+fn setup(s: &mut State, waker: Waker) {
+    if std::env::var_os("FIO_DEMO").is_none() {
+        s.go_live(waker);
+    }
+}
+
+fn at(s: &mut State, ask: Ask) {
+    ready(s);
+    s.now(Ask::Resume(0));
+    s.now(ask);
+}
+
+fn main() {
+    App::new(AppSpec::<State> {
+        min_size: Some((420.0, 480.0)),
+        scenes: &[
+            ("install", |_| {}),
+            ("sign-in", |s| s.engine = Engine::SignedOut),
+            ("start", ready),
+            ("explain", |s| {
+                ready(s);
+                s.now(Ask::Resume(0));
+            }),
+            ("choices", |s| at(s, Ask::Continue)),
+            ("answer", |s| at(s, Ask::Stuck)),
+            ("feedback", |s| at(s, Ask::Answer("R$ 120".into()))),
+            ("end", |s| at(s, Ask::Stop)),
+            ("trouble", |s| {
+                at(s, Ask::Stuck);
+                s.receive(Reply::Trouble(Trouble {
+                    title: "Demorou demais".into(),
+                    body: "O Antigravity não respondeu. Confira a sua internet e tente de novo."
+                        .into(),
+                }));
+            }),
+        ],
+        poll: Some(state::poll),
+        setup: Some(setup),
+        ..AppSpec::new("Fio", (980.0, 760.0), State::new, view::view)
+    })
+    // Longer than the grace the agent gets to end by itself.
+    .on_quit_cleanup(Duration::from_secs(5), |s, cleanup, _| {
+        let closing = s.close();
+        std::thread::spawn(move || {
+            if let Some(thread) = closing {
+                let _ = thread.join();
+            }
+            cleanup.finish();
+        });
+    })
+    .color_scheme(ColorScheme::Dark)
+    .ambient_fps(30.0)
+    .unfocused_fps(10.0)
+    .run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
+    use tutor_core::acp::AcpConfig;
+    use tutor_core::agy::AgyError;
+    use tutor_core::lesson::Kind;
+    use tutor_core::store::Store;
+    use tutor_core::tutor::{Agent, Tutor, system_clock};
+
+    fn app() -> Runtime<State> {
+        let app = App::new(AppSpec::<State> {
+            poll: Some(state::poll),
+            ..AppSpec::new("Fio", (980.0, 760.0), State::new, view::view)
+        });
+        let mut rt = app.headless_runtime(
+            (980.0, 760.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        settle(&mut rt);
+        rt
+    }
+
+    fn settle(rt: &mut Runtime<State>) {
+        for _ in 0..90 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn press(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        settle(rt);
+    }
+
+    fn kind(rt: &Runtime<State>) -> Option<Kind> {
+        rt.state.step.as_ref().map(|s| s.kind)
+    }
+
+    #[test]
+    fn a_newcomer_gets_from_install_to_the_end_of_a_lesson() {
+        let mut rt = app();
+        press(&mut rt, "next");
+        press(&mut rt, "next");
+        assert_eq!(rt.state.engine, Engine::Ready);
+        press(&mut rt, "topic-0");
+        assert_eq!(kind(&rt), Some(Kind::Explain));
+        press(&mut rt, "continue");
+        assert_eq!(kind(&rt), Some(Kind::Question));
+        press(&mut rt, "choice-1");
+        assert_eq!(rt.state.step.as_ref().unwrap().title, "Isso mesmo");
+        press(&mut rt, "continue");
+        assert_eq!(kind(&rt), Some(Kind::End));
+        press(&mut rt, "leave");
+        assert_eq!(kind(&rt), None);
+    }
+
+    struct Scripted {
+        program: PathBuf,
+        dir: PathBuf,
+        scenario: &'static str,
+    }
+
+    impl Agent for Scripted {
+        fn find(&self) -> Option<AcpConfig> {
+            let mut config = AcpConfig::new(&self.program, self.dir.join("agent"));
+            config
+                .env
+                .push(("MOCK_ACP_SCENARIO".into(), self.scenario.into()));
+            Some(config)
+        }
+
+        fn install(&self) -> Result<(), AgyError> {
+            Ok(())
+        }
+    }
+
+    /// The scripted agent belongs to the core crate, so Cargo does not build it for us.
+    fn scripted_agent() -> PathBuf {
+        let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core");
+        let built = Command::new(env!("CARGO"))
+            .args([
+                "build",
+                "--quiet",
+                "--bin",
+                "mock-acp-agent",
+                "--target-dir",
+            ])
+            .arg(core.join("target"))
+            .arg("--manifest-path")
+            .arg(core.join("Cargo.toml"))
+            .status()
+            .unwrap();
+        assert!(built.success());
+        core.join("target/debug")
+            .join(format!("mock-acp-agent{}", std::env::consts::EXE_SUFFIX))
+    }
+
+    /// Runs frames until the worker has answered.
+    fn wait(rt: &mut Runtime<State>) {
+        let start = Instant::now();
+        while rt.state.busy() {
+            assert!(start.elapsed() < Duration::from_secs(30), "no answer");
+            std::thread::sleep(Duration::from_millis(5));
+            rt.frame(1.0 / 60.0);
+        }
+        settle(rt);
+    }
+
+    /// The window, the worker thread and an agent process together.
+    fn live(scenario: &'static str) -> (Runtime<State>, PathBuf, Arc<AtomicUsize>) {
+        let dir = std::env::temp_dir().join(format!("fio-{scenario}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (program, folder) = (scripted_agent(), dir.clone());
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let count = wakes.clone();
+        let waker: Waker = Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        let worker = engine::Worker::with(waker.clone(), move || {
+            let agent = Scripted {
+                program: program.clone(),
+                dir: folder.clone(),
+                scenario,
+            };
+            let store = Store::open(folder.join("fio.db")).ok()?;
+            Some(Tutor::new(agent, store, system_clock))
+        });
+        let mut rt = app();
+        rt.state.connect(worker, waker);
+        wait(&mut rt);
+        (rt, dir, wakes)
+    }
+
+    #[test]
+    fn stopping_works_while_the_agent_is_thinking() {
+        let (mut rt, dir, _) = live("lesson_stall");
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Juros".into()));
+        settle(&mut rt);
+        press(&mut rt, "start");
+        wait(&mut rt);
+        press(&mut rt, "continue");
+        wait(&mut rt);
+        press(&mut rt, "choice-0");
+        assert!(rt.state.busy(), "the agent never answers this");
+        let start = Instant::now();
+        press(&mut rt, "stop");
+        wait(&mut rt);
+        assert!(start.elapsed() < Duration::from_secs(8));
+        assert_eq!(kind(&rt), Some(Kind::End));
+        assert!(rt.state.trouble.is_none());
+        rt.state.close().expect("the worker runs").join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Counts how often it is looked for; never found, so nothing is launched.
+    struct Absent(Arc<AtomicUsize>);
+
+    impl Agent for Absent {
+        fn find(&self) -> Option<AcpConfig> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            None
+        }
+
+        fn install(&self) -> Result<(), AgyError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn requests_in_line_are_not_served_after_closing() {
+        let finds = Arc::new(AtomicUsize::new(0));
+        let seen = finds.clone();
+        let (opened, wait_opened) = std::sync::mpsc::channel();
+        let (go, wait_go) = std::sync::mpsc::channel::<()>();
+        let mut worker = engine::Worker::with(Arc::new(|| {}), move || {
+            opened.send(()).unwrap();
+            wait_go.recv().unwrap();
+            let store = Store::open(":memory:").ok()?;
+            Some(Tutor::new(Absent(seen.clone()), store, system_clock))
+        });
+        worker.send(Ask::Home);
+        wait_opened.recv().unwrap();
+        worker.send_instead(Ask::Home);
+        let thread = worker.close().unwrap();
+        go.send(()).unwrap();
+        thread.join().unwrap();
+        assert_eq!(finds.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_sign_in_can_be_cancelled() {
+        let (mut rt, dir, _) = live("auth_stall");
+        assert_eq!(rt.state.engine, Engine::SignedOut);
+        press(&mut rt, "next");
+        assert!(rt.state.waiting_for_sign_in());
+        press(&mut rt, "give-up");
+        wait(&mut rt);
+        assert_eq!(rt.state.engine, Engine::SignedOut);
+        assert!(rt.state.trouble.is_none());
+        rt.state.close().expect("the worker runs").join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_live_lesson_survives_a_crash_of_the_agent() {
+        let (mut rt, dir, wakes) = live("lesson_crash");
+        assert_eq!(rt.state.engine, Engine::Ready);
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Juros".into()));
+        settle(&mut rt);
+        press(&mut rt, "start");
+        wait(&mut rt);
+        let trouble = rt.state.trouble.as_ref().map(|t| &t.title);
+        assert_eq!(kind(&rt), Some(Kind::Explain), "{trouble:?}");
+        press(&mut rt, "continue");
+        wait(&mut rt);
+        assert!(rt.state.trouble.is_some(), "the agent crashed");
+        press(&mut rt, "retry");
+        wait(&mut rt);
+        assert_eq!(kind(&rt), Some(Kind::Question));
+        rt.state.ask(Ask::Stop);
+        wait(&mut rt);
+        press(&mut rt, "leave");
+        wait(&mut rt);
+        assert_eq!(rt.state.topics[0].name, "Juros");
+        assert!(
+            wakes.load(Ordering::SeqCst) >= 6,
+            "each answer wakes the window"
+        );
+        drop(rt);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_empty_topic_does_not_start() {
+        let mut rt = app();
+        rt.state.engine = Engine::Ready;
+        rt.state.start();
+        assert!(!rt.state.busy());
+        rt.state.topic = rune::TextEdit::new("  violão ");
+        rt.state.start();
+        assert!(rt.state.busy());
+    }
+
+    #[test]
+    fn a_second_press_while_waiting_changes_nothing() {
+        let mut s = State::new();
+        s.ask(Ask::Resume(0));
+        s.ask(Ask::Stop);
+        assert!(s.busy());
+        assert!(s.step.is_none());
+    }
+}

@@ -1,0 +1,21 @@
+//! Local learning engine for the tutor.
+//!
+//! No UI. [`tutor`] runs a lesson on top of the independent modules:
+//!
+//! - [`tutor`]: turns what the learner asks for into the next step of a lesson.
+//! - [`lesson`]: the requests and steps shared with the screens.
+//! - [`acp`]: client for the Agent Client Protocol (v1) speaking to `agy acp`.
+//! - [`agy`]: locating the Antigravity CLI and its install commands.
+//! - [`store`]: local SQLite memory (topics, concepts, items, attempts, sessions, assessments).
+//! - [`schedule`]: pure spaced-repetition and backlog planning with injected time.
+//! - [`protocol`]: extracting one JSON object from a model reply.
+
+pub mod acp;
+pub mod agy;
+pub mod lesson;
+pub mod protocol;
+pub mod schedule;
+pub mod store;
+pub mod tutor;
+
+mod process;

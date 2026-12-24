@@ -1,0 +1,507 @@
+//! The screens. One sheet of glass stays put and reshapes; its contents change.
+
+use std::cmp::Ordering;
+
+use rune::tok::motion;
+use rune::{Color, Cx, El, ScrollSpec, Transition, Tx, col, el, row, text, text_input};
+
+use crate::look::{
+    BODY, LABEL, Look, SMALL, TITLE, field, ink, ink_faint, ink_soft, option, primary, quiet,
+    thread,
+};
+use crate::state::State;
+use tutor_core::lesson::{Ask, Engine, Kind, Step, Trouble};
+
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    cx.web_focus();
+    cx.focus_ring(2.0, 3.0, thread());
+    let look = Look::new(cx);
+    s.backdrop.reduced.set(cx.system_reduced_motion());
+
+    let page = match (&s.trouble, &s.step, s.engine) {
+        (Some(trouble), ..) => stumble(s, trouble),
+        (_, Some(step), _) => lesson(s, step, look),
+        (_, _, Engine::Ready) => start(s, look),
+        (_, _, Engine::Checking) => opening(),
+        (_, _, engine) => connect(s, engine),
+    };
+    // Pages cross over with a short lift while the glass around them reshapes.
+    let page = page
+        .key(format!("page-{}", s.page))
+        .w_full()
+        .transition(Transition::asymmetric(
+            Transition::opacity().combined(Transition::offset(0.0, 14.0)),
+            Transition::opacity().combined(Transition::blur(3.0)),
+        ));
+    let sheet = look
+        .glass(col(), 30.0)
+        .key("sheet")
+        .w_full()
+        .max_w(600.0)
+        .shrink_by(0.0)
+        .padding(if look.narrow { 24.0 } else { 38.0 })
+        .motion(motion::CALM)
+        .child(page);
+
+    let mut middle = col()
+        .key("middle")
+        .w_full()
+        .items_center()
+        .shrink_by(0.0)
+        .gap(16.0)
+        .child(sheet);
+    if let Some(step) = &s.step
+        && step.kind != Kind::End
+        && s.trouble.is_none()
+    {
+        middle = middle.child(help(look, step.review));
+    }
+
+    col()
+        .key("root")
+        .w_full()
+        .h_full()
+        .on_window_focus(|s: &mut State, focused, _: &mut Tx| s.backdrop.focused = focused)
+        .on_pointer_move_local(|s: &mut State, at, tx: &mut Tx| {
+            s.backdrop.follow(at.window_x, at.window_y);
+            tx.live_only();
+        })
+        .child(s.backdrop.layer())
+        .child(top(s))
+        .child(
+            col()
+                .key("scroll")
+                .w_full()
+                .grow(1.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(
+                    col()
+                        .w_full()
+                        .min_h((cx.window_height() - 88.0).max(0.0))
+                        .center()
+                        .px(if look.narrow { 14.0 } else { 28.0 })
+                        .py(if look.short { 8.0 } else { 20.0 })
+                        .child(middle),
+                ),
+        )
+}
+
+fn top(s: &State) -> El {
+    let paused = s.backdrop.paused;
+    let bar = row()
+        .w_full()
+        .h(64.0)
+        .shrink_by(0.0)
+        .px(26.0)
+        .center_y()
+        .child(
+            text("Fio")
+                .font(rune::TextStyle::new(20.0, 650.0).lh(26.0))
+                .color(ink()),
+        );
+    let bar = if s.is_demo() {
+        bar.child(
+            text("Aula de exemplo, sem IA")
+                .font(SMALL)
+                .color(ink())
+                .pl(12.0),
+        )
+    } else {
+        bar
+    };
+    let bar = bar.child(el().grow(1.0));
+    let bar = if s.can_go_live() {
+        bar.child(
+            quiet("Sair do exemplo")
+                .key("leave-demo")
+                .color(ink())
+                .on_press(State::leave_demo),
+        )
+    } else {
+        bar
+    };
+    bar.child(
+        quiet(if paused {
+            "Animar o fundo"
+        } else {
+            "Pausar o fundo"
+        })
+        .key("pause-backdrop")
+        .color(ink())
+        .on_press(|s: &mut State| s.backdrop.paused = !s.backdrop.paused),
+    )
+}
+
+/// Keeps an amount on one line: "R$ 110" never breaks after the sign.
+fn unbroken(words: &str) -> String {
+    words.replace("R$ ", "R$\u{a0}")
+}
+
+fn title(words: &str) -> El {
+    text(unbroken(words))
+        .key("title")
+        .font(TITLE)
+        .color(ink())
+        .w_full()
+        .wrap()
+        .role("heading")
+}
+
+fn paragraph(words: &str) -> El {
+    text(unbroken(words))
+        .font(BODY)
+        .color(ink_soft())
+        .w_full()
+        .wrap()
+}
+
+/// The moment between opening and knowing whether the learner is signed in.
+fn opening() -> El {
+    col()
+        .gap(14.0)
+        .child(title("Só um instante"))
+        .child(paragraph("Estou chamando o Antigravity."))
+}
+
+/// Trouble says what happened and keeps the way forward one press away.
+fn stumble(s: &State, trouble: &Trouble) -> El {
+    col()
+        .gap(14.0)
+        .child(title(&trouble.title))
+        .child(paragraph(&trouble.body))
+        .child(
+            row()
+                .pt(10.0)
+                .gap(8.0)
+                .center_y()
+                .child(
+                    primary(
+                        if s.busy() {
+                            "Tentando…"
+                        } else {
+                            "Tentar de novo"
+                        },
+                        !s.busy(),
+                    )
+                    .key("retry")
+                    .on_press(State::retry),
+                )
+                .child(
+                    quiet("Voltar ao início")
+                        .key("leave")
+                        .on_press(State::leave),
+                ),
+        )
+}
+
+fn connect(s: &State, engine: Engine) -> El {
+    let missing = engine == Engine::Missing;
+    let (head, body, action, ask) = if missing {
+        (
+            "Aprenda uma coisa de cada vez",
+            "O Fio conversa com você usando o Antigravity, um programa do Google. O primeiro passo é instalar esse programa.",
+            "Instalar o Antigravity",
+            Ask::Install,
+        )
+    } else {
+        (
+            "Agora entre com sua conta Google",
+            "O navegador vai abrir na página do Google. Entre na conta que tem o seu plano e volte para cá. O Fio não vê a sua senha.",
+            "Entrar com Google",
+            Ask::SignIn,
+        )
+    };
+    let label = match (s.busy(), missing) {
+        (true, true) => "Instalando…",
+        (true, false) => "Esperando você entrar…",
+        _ => action,
+    };
+    let aside = if s.waiting_for_sign_in() {
+        Some(quiet("Cancelar").key("give-up").on_press(State::give_up))
+    } else if s.busy() || s.is_demo() {
+        None
+    } else if s.reviews > 0 {
+        Some(review(s.reviews))
+    } else {
+        Some(
+            quiet("Ver uma aula de exemplo")
+                .key("try-demo")
+                .on_press(State::try_demo),
+        )
+    };
+    col()
+        .gap(14.0)
+        .child(progress(
+            &["Preparar", "Entrar", "Aprender"].map(String::from),
+            usize::from(!missing),
+            None,
+        ))
+        .child(title(head))
+        .child(paragraph(body))
+        .child(
+            row()
+                .pt(10.0)
+                .gap(8.0)
+                .center_y()
+                .child(
+                    primary(label, !s.busy())
+                        .key("next")
+                        .on_press(move |s: &mut State| s.ask(ask.clone())),
+                )
+                .children(aside),
+        )
+        .child(
+            text("Para maiores de 18 anos. O que você escreve nas aulas vai para o Google e conta no plano da sua conta. Seu progresso fica neste computador.")
+                .font(SMALL)
+                .color(ink_faint())
+                .w_full()
+                .wrap(),
+        )
+}
+
+fn start(s: &State, look: Look) -> El {
+    let ready = !s.topic.text.trim().is_empty() && !s.busy();
+    let input = field(
+        text_input(&s.topic, BODY).placeholder("Escreva do seu jeito", ink_faint()),
+        s.topic.focused,
+    )
+    .key("topic")
+    .label("O que você quer aprender?")
+    .on_edit(|s: &mut State| &mut s.topic)
+    .on_submit(|s: &mut State, _: &mut Tx| s.start());
+
+    let times = [5_u8, 15, 25].map(|minutes| {
+        let on = s.minutes == minutes;
+        quiet(&format!("{minutes} min"))
+            .key(format!("time-{minutes}"))
+            .role("radio")
+            .checked(on)
+            .color(if on { ink() } else { ink_soft() })
+            .fill(Color::WHITE.alpha(if on { 0.18 } else { 0.0 }))
+            .on_press(move |s: &mut State| s.minutes = minutes)
+    });
+    let time = row()
+        .gap(4.0)
+        .center_y()
+        .child(text("Tenho").font(SMALL).color(ink_faint()).pr(4.0))
+        .children(times);
+    let go = primary(
+        if s.busy() {
+            "Preparando…"
+        } else {
+            "Começar"
+        },
+        ready,
+    )
+    .key("start")
+    .on_press(|s: &mut State| s.start());
+    let go = row()
+        .gap(8.0)
+        .center_y()
+        .children(
+            s.waiting_for_lesson()
+                .then(|| quiet("Cancelar").key("give-up").on_press(State::give_up)),
+        )
+        .child(go);
+    let controls = if look.narrow {
+        col().w_full().gap(14.0).child(time).child(go)
+    } else {
+        row()
+            .w_full()
+            .center_y()
+            .child(time)
+            .child(el().grow(1.0))
+            .child(go)
+    };
+
+    let mut page = col()
+        .gap(18.0)
+        .child(title("O que você quer aprender?"))
+        .child(input)
+        .child(controls);
+    if !s.topics.is_empty() {
+        page = page.child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .pt(12.0)
+                .child(
+                    text("Continuar de onde parou")
+                        .font(SMALL)
+                        .color(ink_faint()),
+                )
+                .children(s.topics.iter().enumerate().map(|(i, topic)| {
+                    option()
+                        .key(format!("topic-{i}"))
+                        .label(format!("{}. {}", topic.name, topic.resume))
+                        .child(text(&*topic.name).font(LABEL).color(ink()))
+                        .child(
+                            text(&*topic.resume)
+                                .font(SMALL)
+                                .color(ink_soft())
+                                .w_full()
+                                .wrap(),
+                        )
+                        .on_press(move |s: &mut State| s.ask(Ask::Resume(i)))
+                })),
+        );
+    }
+    if s.reviews > 0 {
+        page = page.child(row().child(review(s.reviews)));
+    }
+    page
+}
+
+/// Reviews need no AI, so this also shows up when there is no connection.
+fn review(count: usize) -> El {
+    let label = if count == 1 {
+        "Relembrar com 1 pergunta".to_owned()
+    } else {
+        format!("Relembrar com {count} perguntas")
+    };
+    quiet(&label)
+        .key("review")
+        .on_press(|s: &mut State| s.ask(Ask::Review))
+}
+
+fn lesson(s: &State, step: &Step, look: Look) -> El {
+    let page = col()
+        .gap(14.0)
+        .child(progress(
+            &step.path,
+            step.at,
+            s.busy().then_some("Pensando no próximo passo…"),
+        ))
+        .child(title(&step.title))
+        .children(step.body.iter().map(|words| paragraph(words)));
+    let action = match step.kind {
+        Kind::Question if !step.choices.is_empty() => {
+            col()
+                .w_full()
+                .gap(8.0)
+                .children(step.choices.iter().enumerate().map(|(i, choice)| {
+                    let answer = choice.clone();
+                    option()
+                        .key(format!("choice-{i}"))
+                        .label(choice.clone())
+                        .child(
+                            row()
+                                .center_y()
+                                .gap(12.0)
+                                .child(
+                                    el().size(10.0, 10.0)
+                                        .shrink_by(0.0)
+                                        .radius(5.0)
+                                        .border(1.5, thread().alpha(0.9)),
+                                )
+                                .child(text(unbroken(choice)).font(LABEL).color(ink()).wrap()),
+                        )
+                        .on_press(move |s: &mut State| s.ask(Ask::Answer(answer.clone())))
+                }))
+        }
+        Kind::Question => {
+            let ready = !s.answer.text.trim().is_empty() && !s.busy();
+            let input = field(
+                text_input(&s.answer, BODY).placeholder("Sua resposta", ink_faint()),
+                s.answer.focused,
+            )
+            .key("answer")
+            .label("Sua resposta")
+            .on_edit(|s: &mut State| &mut s.answer)
+            .on_submit(|s: &mut State, _: &mut Tx| s.send_answer());
+            col().w_full().gap(14.0).child(input).child(
+                row().child(
+                    primary("Responder", ready)
+                        .key("send")
+                        .on_press(|s: &mut State| s.send_answer()),
+                ),
+            )
+        }
+        Kind::End => row().child(
+            primary("Voltar ao início", true)
+                .key("leave")
+                .on_press(State::leave),
+        ),
+        Kind::Explain | Kind::Feedback => row().child(
+            primary("Continuar", !s.busy())
+                .key("continue")
+                .on_press(|s: &mut State| s.ask(Ask::Continue)),
+        ),
+    };
+    page.child(action.pt(if look.short { 4.0 } else { 10.0 }))
+}
+
+/// Ways to bend the lesson, always in the same place.
+fn help(look: Look, review: bool) -> El {
+    let item = |label: &str, key: &'static str, ask: Ask| {
+        quiet(label)
+            .key(key)
+            .on_press(move |s: &mut State| s.ask(ask.clone()))
+    };
+    let first = [
+        item("Travei", "stuck", Ask::Stuck),
+        item("Já sei isso", "known", Ask::Known),
+    ];
+    let second = [
+        item("Quero ir mais fundo", "deeper", Ask::Deeper),
+        quiet("Parar por hoje").key("stop").on_press(State::stop),
+    ];
+    let bar = if review {
+        let [_, stop] = second;
+        row().child(stop)
+    } else if look.narrow {
+        col()
+            .items_center()
+            .child(row().children(first))
+            .child(row().children(second))
+    } else {
+        row().gap(2.0).children(first).children(second)
+    };
+    look.glass(bar, 24.0)
+        .key("help")
+        .padding(6.0)
+        .shrink_by(0.0)
+        .transition(Transition::opacity())
+}
+
+/// The thread: a lit strand up to where you are, a knot at each part of the way.
+/// Only the current part is named, so any number of parts and any name fits.
+/// While waiting, `status` takes the place of the name, so nothing moves.
+fn progress(names: &[String], at: usize, status: Option<&str>) -> El {
+    let mut line = row().w_full().center_y().h(12.0);
+    for i in 0..names.len() {
+        if i > 0 {
+            line = line.child(el().h(2.0).grow(1.0).mx(8.0).radius(1.0).fill(if i <= at {
+                thread().alpha(0.9)
+            } else {
+                Color::WHITE.alpha(0.18)
+            }));
+        }
+        let (size, fill) = match i.cmp(&at) {
+            Ordering::Equal => (10.0, thread()),
+            Ordering::Less => (8.0, thread().alpha(0.9)),
+            Ordering::Greater => (8.0, Color::WHITE.alpha(0.42)),
+        };
+        line = line.child(
+            el().size(size, size)
+                .shrink_by(0.0)
+                .radius(size / 2.0)
+                .fill(fill),
+        );
+    }
+    let name = names.get(at).map_or("", |n| n);
+    let caption = status.map_or_else(
+        || format!("{name}, parte {} de {}", at + 1, names.len()),
+        String::from,
+    );
+    col().w_full().gap(8.0).pb(8.0).child(line).child(
+        text(caption)
+            .role("status")
+            .font(SMALL)
+            .color(ink_faint())
+            .w_full()
+            .wrap(),
+    )
+}

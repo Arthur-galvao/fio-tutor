@@ -1,0 +1,43 @@
+[package]
+name = "tutor-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Local learning engine for the Antigravity-based tutor: ACP client, SQLite memory, review scheduling."
+license = "MIT"
+publish = false
+
+[lib]
+name = "tutor_core"
+path = "src/lib.rs"
+
+# Test-only mock agent used by the ACP integration tests.
+[[bin]]
+name = "mock-acp-agent"
+path = "tests/support/mock_acp_agent.rs"
+
+# Test-only stand-in for `agy --version`.
+[[bin]]
+name = "mock-agy"
+path = "tests/support/mock_agy.rs"
+
+[dependencies]
+fsrs = "7"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

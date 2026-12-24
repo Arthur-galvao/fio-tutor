@@ -1,0 +1,264 @@
+//! What the app remembers between frames, and how an answer comes back.
+
+use rune::{TextEdit, Tx, WakeKey, Waker};
+use std::thread::JoinHandle;
+use std::time::Duration;
+use tutor_core::lesson::{Ask, Engine, Home, Reply, Step, Topic, Trouble};
+
+use crate::backdrop::Backdrop;
+use crate::demo::Demo;
+use crate::engine::Worker;
+
+const REPLY: WakeKey = WakeKey::new(0x6669_6f02);
+/// The demo answers after a beat, so the waiting state can be seen.
+const DEMO_BEAT: f64 = 0.55;
+
+/// Who answers.
+enum Source {
+    Demo(Demo),
+    Live(Worker),
+}
+
+struct Pending {
+    ask: Ask,
+    /// When the demo answers. The real tutor answers when it is done.
+    due: Option<f64>,
+}
+
+pub struct State {
+    pub engine: Engine,
+    pub step: Option<Step>,
+    pub trouble: Option<Trouble>,
+    pub topics: Vec<Topic>,
+    pub reviews: usize,
+    pub topic: TextEdit,
+    pub answer: TextEdit,
+    pub minutes: u8,
+    /// Counts page changes, so each page enters as its own element.
+    pub page: u32,
+    pub backdrop: Backdrop,
+    pending: Option<Pending>,
+    /// What to repeat after trouble.
+    failed: Option<Ask>,
+    source: Source,
+    waker: Option<Waker>,
+}
+
+impl State {
+    /// The scripted lesson, from the first screen.
+    pub fn new() -> Self {
+        Self {
+            engine: Engine::Missing,
+            step: None,
+            trouble: None,
+            topics: Demo::topics(),
+            reviews: 0,
+            topic: TextEdit::new(""),
+            answer: TextEdit::new(""),
+            minutes: 5,
+            page: 0,
+            // A window opens focused; later changes arrive through the view.
+            backdrop: Backdrop::default(),
+            pending: None,
+            failed: None,
+            source: Source::Demo(Demo::default()),
+            waker: None,
+        }
+    }
+
+    /// Hands the app over to the real tutor.
+    pub fn go_live(&mut self, waker: Waker) {
+        self.connect(Worker::spawn(waker.clone()), waker);
+    }
+
+    pub fn connect(&mut self, worker: Worker, waker: Waker) {
+        self.source = Source::Live(worker);
+        self.waker = Some(waker);
+        self.engine = Engine::Checking;
+        self.step = None;
+        self.trouble = None;
+        self.pending = None;
+        self.topics.clear();
+        self.reviews = 0;
+        self.page += 1;
+        self.ask(Ask::Home);
+    }
+
+    pub fn is_demo(&self) -> bool {
+        matches!(self.source, Source::Demo(_))
+    }
+
+    /// True when the demo was opened from the real app and can be left.
+    pub fn can_go_live(&self) -> bool {
+        self.is_demo() && self.waker.is_some()
+    }
+
+    /// Looks around without an account.
+    pub fn try_demo(&mut self) {
+        self.source = Source::Demo(Demo::default());
+        self.pending = None;
+        self.trouble = None;
+        self.now(Ask::Resume(0));
+    }
+
+    pub fn leave_demo(&mut self) {
+        if let Some(waker) = self.waker.clone() {
+            self.go_live(waker);
+        }
+    }
+
+    /// Back to the first screen without waiting for what is on its way.
+    pub fn give_up(&mut self) {
+        self.ask_instead(Ask::Home);
+    }
+
+    /// Stopping works at once, even while the agent is thinking.
+    pub fn stop(&mut self) {
+        self.ask_instead(Ask::Stop);
+    }
+
+    /// Replaces the request on its way, if there is one.
+    fn ask_instead(&mut self, ask: Ask) {
+        match &self.pending {
+            None => return self.ask(ask),
+            Some(pending) if pending.ask == ask => return,
+            Some(_) => {}
+        }
+        if let Source::Live(worker) = &mut self.source {
+            worker.send_instead(ask.clone());
+        }
+        self.pending = Some(Pending { ask, due: None });
+    }
+
+    /// The app is closing. It may go away once the returned thread is done.
+    pub fn close(&mut self) -> Option<JoinHandle<()>> {
+        match &mut self.source {
+            Source::Live(worker) => worker.close(),
+            Source::Demo(_) => None,
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn waiting_for_sign_in(&self) -> bool {
+        matches!(&self.pending, Some(p) if p.ask == Ask::SignIn) && !self.is_demo()
+    }
+
+    pub fn waiting_for_lesson(&self) -> bool {
+        matches!(&self.pending, Some(p) if matches!(p.ask, Ask::Start { .. } | Ask::Resume(_)))
+            && !self.is_demo()
+    }
+
+    /// Sends one request; ignored while another is on its way, so a double press is harmless.
+    pub fn ask(&mut self, ask: Ask) {
+        if self.busy() {
+            return;
+        }
+        if let Source::Live(worker) = &mut self.source {
+            worker.send(ask.clone());
+        }
+        self.pending = Some(Pending { ask, due: None });
+    }
+
+    pub fn retry(&mut self) {
+        if let Some(ask) = self.failed.clone() {
+            self.ask(ask);
+        }
+    }
+
+    pub fn start(&mut self) {
+        let topic = self.topic.text.trim().to_owned();
+        if !topic.is_empty() {
+            self.ask(Ask::Start {
+                topic,
+                minutes: self.minutes,
+            });
+        }
+    }
+
+    pub fn send_answer(&mut self) {
+        let answer = self.answer.text.trim().to_owned();
+        if !answer.is_empty() {
+            self.ask(Ask::Answer(answer));
+        }
+    }
+
+    /// Back to the first screen.
+    pub fn leave(&mut self) {
+        self.step = None;
+        self.trouble = None;
+        self.topic = TextEdit::new("");
+        self.page += 1;
+        self.ask_instead(Ask::Home);
+    }
+
+    pub fn receive(&mut self, reply: Reply) {
+        let pending = self.pending.take();
+        match reply {
+            Reply::Home(home) => {
+                let Home {
+                    engine,
+                    topics,
+                    reviews,
+                } = home;
+                let moved = self.engine != engine || self.step.is_some() || self.trouble.is_some();
+                self.engine = engine;
+                self.topics = topics;
+                self.reviews = reviews;
+                self.step = None;
+                self.trouble = None;
+                if !moved {
+                    // The same screen with fresh lists: nothing to announce.
+                    return;
+                }
+            }
+            Reply::Step(step) => {
+                self.step = Some(step);
+                self.trouble = None;
+                self.answer = TextEdit::new("");
+            }
+            // What was typed stays, for the next try.
+            Reply::Trouble(trouble) => {
+                self.trouble = Some(trouble);
+                self.failed = pending.map(|p| p.ask);
+            }
+        }
+        self.page += 1;
+        self.backdrop.pulse();
+    }
+
+    /// Skips the wait: scenes and tests.
+    pub fn now(&mut self, ask: Ask) {
+        if let Source::Demo(demo) = &mut self.source {
+            let reply = demo.reply(ask);
+            self.receive(reply);
+        }
+    }
+}
+
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    if let Some(pending) = &mut s.pending {
+        if let Source::Live(worker) = &s.source {
+            if let Some(reply) = worker.receive() {
+                s.receive(reply);
+                changed = true;
+            }
+        } else {
+            let due = *pending.due.get_or_insert(now + DEMO_BEAT);
+            if now >= due {
+                let ask = pending.ask.clone();
+                s.now(ask);
+                changed = true;
+            } else {
+                tx.wake_after_key(REPLY, Duration::from_secs_f64(due - now));
+            }
+        }
+    }
+    let reading = s.step.is_some();
+    let flowing = !reading || s.busy();
+    s.backdrop.tick(now, flowing, reading, tx);
+    changed
+}
