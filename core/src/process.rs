@@ -47,6 +47,10 @@ impl ProcessTree {
         })
     }
 
+    /// Give up the handle once the tree is dealt with. Windows closes the job,
+    /// which kills any survivor; Unix has nothing to release.
+    pub(crate) fn close(_tree: Option<Self>) {}
+
     /// Kill the child's whole process tree. Idempotent.
     pub(crate) fn kill(&self) -> io::Result<()> {
         self.inner.kill()

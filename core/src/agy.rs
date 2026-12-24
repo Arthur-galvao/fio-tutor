@@ -237,14 +237,14 @@ pub fn agy_version_with_timeout(path: &Path, timeout: Duration) -> Result<String
             }
             Ok(None) => {
                 kill_child(&mut child, tree.as_ref());
-                drop(tree);
+                ProcessTree::close(tree);
                 join_reader(stdout_reader);
                 join_reader(stderr_reader);
                 return Err(AgyError::Timeout { timeout });
             }
             Err(err) => {
                 kill_child(&mut child, tree.as_ref());
-                drop(tree);
+                ProcessTree::close(tree);
                 join_reader(stdout_reader);
                 join_reader(stderr_reader);
                 return Err(AgyError::Spawn(err));
@@ -256,7 +256,7 @@ pub fn agy_version_with_timeout(path: &Path, timeout: Duration) -> Result<String
     if let Some(tree) = &tree {
         let _ = tree.kill();
     }
-    drop(tree);
+    ProcessTree::close(tree);
     let stdout = join_reader(stdout_reader);
     let stderr = join_reader(stderr_reader);
 
