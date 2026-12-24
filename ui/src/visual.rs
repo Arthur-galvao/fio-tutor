@@ -53,7 +53,7 @@ pub fn visual(
         Art::Plot(p) => plot(p, v, values, if compact { 112.0 } else { 200.0 }),
         Art::Bars(b) => bars(b, v, values),
         Art::Steps(stages) => steps(stages, picked),
-        Art::Map(m) => map(m, picked, narrow),
+        Art::Map(m) => map(m, picked, narrow, compact),
         Art::Table(t) => table(t),
         Art::Scene(marks) => scene(marks, &v.caption, values),
     };
@@ -315,6 +315,13 @@ fn jumps(
     tall: f64,
 ) -> bool {
     let rise = (b.1 - a.1).abs();
+    let Some(middle) = y((a.0 + b.0) / 2.0) else {
+        return true;
+    };
+    // A pole crossed from the same side can leave both samples level.
+    if (middle - a.1.max(b.1)).max(a.1.min(b.1) - middle) > tall * 10.0 {
+        return true;
+    }
     // Small moves on one side of zero cannot mislead anyone.
     if rise == 0.0 || (rise <= tall * 0.05 && (a.1 < 0.0) == (b.1 < 0.0)) {
         return false;
@@ -694,11 +701,13 @@ fn centred(at: [f32; 2], child: El) -> El {
         .child(child.shrink_by(0.0))
 }
 
-fn map(m: &Map, picked: Option<usize>, narrow: bool) -> El {
+fn map(m: &Map, picked: Option<usize>, narrow: bool, compact: bool) -> El {
     let (spots, widest, rows) = places(m);
     let room = if narrow { 300.0 } else { 484.0 };
     let width = (room / widest as f32 - 14.0).min(150.0);
-    let height = rows as f32 * 94.0 - 24.0;
+    // A mid-size window is short on height; a narrow one scrolls anyway.
+    let pitch = if compact && !narrow { 84.0 } else { 94.0 };
+    let height = rows as f32 * pitch - 24.0;
 
     let half = [width / 2.0 + 5.0, NODE_H / 2.0 + 5.0];
     let links: Vec<([f32; 2], [f32; 2], bool)> = m
@@ -1018,6 +1027,17 @@ mod tests {
             assert_eq!(count(steep, 2.0), 1, "{steep}");
         }
         assert_eq!(count("atan(50*x)", 3.0), 1);
+        // Poles with the curve on the same side of both samples.
+        assert_eq!(count("1/(x-0.5)^2", 4.0), 2);
+        assert_eq!(count("1/(x-0.501)^2", 4.0), 2);
+        // Smooth peaks and valleys halfway between two samples.
+        for (smooth, tall) in [
+            ("(x-0.5)^2", 6400.0),
+            ("cos(x-0.5)", 2.0),
+            ("exp(-50*(x-0.5)^2)", 2.0),
+        ] {
+            assert_eq!(count(smooth, tall), 1, "{smooth}");
+        }
     }
 
     #[test]
