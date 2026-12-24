@@ -12,6 +12,12 @@ A person who knows nothing about AI installs it, signs in with Google, and learn
   Progress lives in `%LOCALAPPDATA%\Fio\fio.db` (Linux: `$XDG_DATA_HOME/fio` or `~/.local/share/fio`).
 - `Brake` (`core/src/tutor.rs`) ends a waiting request from the window: stop, cancel sign-in, cancel a start, quit. After quit, queued requests are not served. A choice is recorded before the agent is asked, so stopping keeps it; free text needs the agent's verdict and is lost if stopped before it.
   The replacement request releases it, and replies carry a number so late ones are dropped.
+- Linux: Rune loads Vulkan, Wayland or X11, xkbcommon, fontconfig and FreeType at run time, so `ldd` does not
+  show them; `packaging/linux/build.sh` lists them by hand. Without a GPU, Mesa's lavapipe draws. The installed
+  command is `fio-tutor` (Debian's `fio` is a disk benchmark). CI (`.github/workflows/ci.yml`) opens the window
+  under X11 only; Wayland is untested.
+- On Unix the Antigravity install runs Google's script with `curl` or `wget`; `agy` is looked for on `PATH`
+  and in `~/.local/bin`, since desktop launchers may not have it on `PATH`.
 - Without an account the window offers a scripted example lesson (`ui/src/demo.rs`). `FIO_DEMO=1` forces it.
 - Sign-in uses a separate ACP client that does not own its descendants, so closing it does not close the browser.
 - Engine: the UNMODIFIED official Antigravity CLI, run as `agy acp` over stdio.

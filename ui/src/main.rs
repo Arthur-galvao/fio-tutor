@@ -31,6 +31,8 @@ fn at(s: &mut State, ask: Ask) {
 }
 
 fn main() {
+    // Matches fio-tutor.desktop, so Linux docks show the right name and icon.
+    rune::set_app_id("fio-tutor");
     App::new(AppSpec::<State> {
         min_size: Some((420.0, 480.0)),
         scenes: &[

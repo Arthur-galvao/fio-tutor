@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Fio
+GenericName=Auxiliar de estudo
+Comment=Estude qualquer assunto com calma, um passo por vez
+Exec=fio-tutor
+Icon=fio-tutor
+Terminal=false
+Categories=Education;
+Keywords=estudo;aprender;tutor;TDAH;
+StartupWMClass=fio-tutor

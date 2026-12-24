@@ -12,6 +12,16 @@ Um auxiliar de estudo calmo, para qualquer assunto, pensado para adultos com TDA
 
 Quer só espiar? Na primeira tela, clique em **Ver uma aula de exemplo**: não precisa de conta.
 
+## Baixar (Linux)
+
+Feito para Ubuntu 22.04 ou mais novo e parecidos (Mint, Pop!_OS, Debian 12), em computadores de 64 bits. Os arquivos do Linux aparecem na [página de versões](https://github.com/Arthur-galvao/fio-tutor/releases/latest) a partir da próxima versão.
+
+1. Baixe o arquivo que termina em **`.deb`**.
+2. Dê dois cliques nele e clique em **Instalar**. Se não abrir um instalador, clique com o botão direito e escolha abrir com a loja de programas, ou abra o Terminal na pasta Downloads e rode `sudo apt install ./fio-tutor_*_amd64.deb`.
+3. Procure **Fio** no menu de programas.
+
+Em outras distribuições, baixe o **`fio-tutor-linux-x86_64.tar.gz`**, extraia e siga o `LEIA-ME.txt`.
+
 ## Como funciona
 
 - Você diz o que quer aprender e quanto tempo tem.
@@ -25,7 +35,7 @@ O Fio não pergunta diagnóstico: ele se adapta ao que você acerta e à ajuda q
 ## Estado: versão de teste
 
 - Testado no Windows 11 com um agente simulado. **O login e a aula com uma conta real ainda não foram testados.**
-- Linux: o código foi escrito para funcionar, mas ainda não foi testado, e não há pacote pronto.
+- Linux: a cada mudança, um servidor automático compila e testa o programa no Ubuntu 22.04, abre a janela com a aula de exemplo em uma tela virtual e instala o `.deb` em um Ubuntu 24.04 limpo. **Ainda não foi testado em um computador Linux de verdade** (nem no Wayland, padrão do Ubuntu), nem o instalador do Antigravity no Linux.
 - Que ele faça aprender mais rápido é uma **hipótese**, ainda não medida. As fontes e o que falta conferir estão em [docs/ENSINO.md](docs/ENSINO.md).
 - Não é tratamento nem substitui acompanhamento profissional. Para maiores de 18 anos.
 
