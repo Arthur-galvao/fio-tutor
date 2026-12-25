@@ -198,6 +198,170 @@ mod tests {
         rt.state.step.as_ref().map(|s| s.kind)
     }
 
+    fn focused(rt: &Runtime<State>) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key.map(|k| k.to_string()))
+    }
+
+    fn plain(key: Key) -> KeyEvent {
+        KeyEvent {
+            key,
+            mods: Mods::default(),
+        }
+    }
+
+    /// Enter on the focused control, then the demo's beat.
+    fn enter(rt: &mut Runtime<State>) {
+        rt.key(plain(Key::Enter));
+        rt.key_up(plain(Key::Enter));
+        settle(rt);
+    }
+
+    fn tab(rt: &mut Runtime<State>) {
+        rt.key(plain(Key::Tab));
+        rt.frame(0.0);
+    }
+
+    #[test]
+    fn every_new_page_puts_focus_where_the_next_step_is() {
+        let mut rt = app();
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+        enter(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+        enter(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("topic"));
+        press(&mut rt, "topic-0");
+        assert_eq!(focused(&rt).as_deref(), Some("continue"));
+        enter(&mut rt);
+        // A question: nothing that answers, and one Tab to the first choice.
+        assert_eq!(kind(&rt), Some(Kind::Question));
+        assert_eq!(focused(&rt).as_deref(), Some("title"));
+        enter(&mut rt);
+        assert_eq!(kind(&rt), Some(Kind::Question));
+        tab(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("choice-0"));
+        enter(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("continue"));
+        enter(&mut rt);
+        assert_eq!(kind(&rt), Some(Kind::End));
+        let end = focused(&rt).unwrap();
+        assert!(end == "leave" || end == "light-next", "{end}");
+    }
+
+    #[test]
+    fn a_typed_question_focuses_its_field() {
+        let mut rt = app();
+        press(&mut rt, "next");
+        press(&mut rt, "next");
+        press(&mut rt, "topic-1");
+        press(&mut rt, "mission-2");
+        press(&mut rt, "begin");
+        assert!(rt.state.step.as_ref().unwrap().choices.is_empty());
+        assert_eq!(focused(&rt).as_deref(), Some("answer"));
+    }
+
+    #[test]
+    fn a_sky_focuses_the_picked_mission() {
+        let mut rt = app();
+        press(&mut rt, "next");
+        press(&mut rt, "next");
+        press(&mut rt, "topic-1");
+        assert_eq!(focused(&rt).as_deref(), Some("mission-0"));
+    }
+
+    #[test]
+    fn focus_follows_a_sign_in_that_is_cancelled() {
+        let (mut rt, dir, _) = live("auth_stall");
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+        enter(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("give-up"));
+        enter(&mut rt);
+        wait(&mut rt);
+        settle(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+        rt.state.close().expect("the worker runs").join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tab_goes_through_the_page_then_help_then_the_top_bar() {
+        let mut rt = app();
+        rt.state.ask(Ask::Resume(0));
+        settle(&mut rt);
+        let mut order = vec![focused(&rt).unwrap()];
+        for _ in 0..12 {
+            tab(&mut rt);
+            order.push(focused(&rt).unwrap_or_default());
+        }
+        let at = |key: &str| {
+            order
+                .iter()
+                .position(|k| k == key)
+                .unwrap_or_else(|| panic!("{key} in {order:?}"))
+        };
+        assert!(at("continue") < at("stuck"), "{order:?}");
+        assert!(at("stop") < at("pause-backdrop"), "{order:?}");
+    }
+
+    #[test]
+    fn focus_stays_put_while_the_page_does_not_change() {
+        let mut rt = app();
+        press(&mut rt, "next");
+        press(&mut rt, "next");
+        tab(&mut rt);
+        let moved = focused(&rt);
+        assert_ne!(moved.as_deref(), Some("topic"));
+        settle(&mut rt);
+        assert_eq!(focused(&rt), moved);
+    }
+
+    #[test]
+    fn a_held_enter_does_not_run_through_pages() {
+        // Install and sign-in share a button: held Enter must stop at the first.
+        let mut rt = app();
+        let held = plain(Key::Enter);
+        rt.key(held.clone());
+        settle(&mut rt);
+        let page = rt.state.page;
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+        for _ in 0..20 {
+            rt.repeat_key(held.clone());
+            settle(&mut rt);
+        }
+        assert_eq!(rt.state.page, page);
+        rt.key_up(held);
+
+        enter(&mut rt);
+        press(&mut rt, "topic-0");
+        let enter_key = plain(Key::Enter);
+        rt.key(enter_key.clone());
+        settle(&mut rt);
+        assert_eq!(kind(&rt), Some(Kind::Question));
+        let page = rt.state.page;
+        for _ in 0..20 {
+            rt.repeat_key(enter_key.clone());
+            settle(&mut rt);
+        }
+        assert_eq!(rt.state.page, page);
+    }
+
+    #[test]
+    fn the_ring_shows_for_the_keyboard_only() {
+        let ring = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.focused)
+                .is_some_and(|e| e.focus_visible)
+        };
+        let mut rt = app();
+        press(&mut rt, "next");
+        assert!(!ring(&rt));
+        enter(&mut rt);
+        assert!(ring(&rt));
+    }
+
     #[test]
     fn a_newcomer_gets_from_install_to_the_end_of_a_lesson() {
         let mut rt = app();

@@ -3,7 +3,7 @@
 use rune::{LiveRev, TextEdit, Tx, WakeKey, Waker};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use tutor_core::lesson::{Ask, Engine, Home, Reply, Step, Topic, Trouble};
+use tutor_core::lesson::{Ask, Engine, Home, Kind, Reply, Step, Topic, Trouble};
 use tutor_core::sky::Sky;
 use tutor_core::visual::Art;
 
@@ -49,6 +49,12 @@ pub struct State {
     pub picked: Option<usize>,
     /// Counts page changes, so each page enters as its own element.
     pub page: u32,
+    /// The last press came from the keyboard, so focus is drawn.
+    keys: bool,
+    /// The page that already received focus.
+    focused_page: u32,
+    /// Give the page focus again when the wait ends.
+    refocus: bool,
     pub backdrop: Backdrop,
     pending: Option<Pending>,
     /// What to repeat after trouble.
@@ -75,6 +81,9 @@ impl State {
             values: Vec::new(),
             picked: None,
             page: 0,
+            keys: false,
+            focused_page: u32::MAX,
+            refocus: false,
             // A window opens focused; later changes arrive through the view.
             backdrop: Backdrop::default(),
             pending: None,
@@ -279,6 +288,63 @@ impl State {
         self.backdrop.pulse();
     }
 
+    /// A press that may move to another page. `keys` says it came from the keyboard.
+    pub fn pressed(&mut self, keys: bool) {
+        self.keys = keys;
+        self.refocus = false;
+    }
+
+    /// The pressed control is about to go away or be disabled by the wait it
+    /// started, so focus is put somewhere a repeated Enter does nothing.
+    pub fn waits(&self, tx: &mut Tx) {
+        if self.busy() {
+            let key = if self.waiting_for_sign_in() {
+                "give-up"
+            } else {
+                "title"
+            };
+            tx.focus(key, self.keys);
+        }
+    }
+
+    /// The wait was cancelled, maybe onto the same page: focus it when it ends.
+    pub fn refocus_later(&mut self) {
+        self.refocus = true;
+    }
+
+    /// Where focus goes when a page appears. Never on an answer to a question.
+    fn focus_target(&self) -> String {
+        let sky = self
+            .step
+            .as_ref()
+            .map_or(self.sky.as_ref(), |s| s.sky.as_ref());
+        let key = match (&self.trouble, &self.step, self.engine) {
+            (Some(_), ..) if self.busy() => "title",
+            (Some(_), ..) => "retry",
+            _ if let Some(sky) = sky => {
+                if self.step.is_none() {
+                    let last = sky.missions().len().saturating_sub(1);
+                    return format!("mission-{}", self.mission.min(last));
+                } else if sky.next.is_some() {
+                    "light-next"
+                } else {
+                    "leave"
+                }
+            }
+            (_, Some(step), _) => match step.kind {
+                Kind::Question if step.choices.is_empty() => "answer",
+                Kind::Question => "title",
+                Kind::End => "leave",
+                Kind::Explain | Kind::Feedback => "continue",
+            },
+            (_, _, Engine::Ready) => "topic",
+            (_, _, Engine::Checking) => "title",
+            _ if self.busy() => "title",
+            _ => "next",
+        };
+        key.to_owned()
+    }
+
     /// Skips the wait: scenes and tests.
     pub fn now(&mut self, ask: Ask) {
         if let Source::Demo(demo) = &mut self.source {
@@ -306,6 +372,16 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 tx.wake_after_key(REPLY, Duration::from_secs_f64(due - now));
             }
         }
+    }
+    if s.focused_page != s.page {
+        s.focused_page = s.page;
+        s.refocus = false;
+        tx.focus(s.focus_target(), s.keys);
+        changed = true;
+    } else if s.refocus && !s.busy() {
+        s.refocus = false;
+        tx.focus(s.focus_target(), s.keys);
+        changed = true;
     }
     // The sky is looked at, not read: the threads keep drifting behind it. At
     // the end of a session they glide on for a moment, then rest.

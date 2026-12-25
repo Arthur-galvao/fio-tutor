@@ -15,6 +15,7 @@ use crate::look::{
     BODY, LABEL, Look, SMALL, TITLE, ink, ink_soft, option, primary, quiet, rgb, thread,
 };
 use crate::state::State;
+use crate::view::{press, press_and_wait, press_give_up};
 
 /// Narrower than this, the ideas go down one column.
 pub const WIDE_MIN: f32 = 980.0;
@@ -876,6 +877,9 @@ fn heading(words: &str) -> El {
         .w_full()
         .wrap()
         .role("heading")
+        // Focus can rest here, where Enter does nothing.
+        .focusable(true)
+        .tab_index(-1)
 }
 
 fn sentence(words: &str) -> El {
@@ -909,7 +913,7 @@ fn panel(s: &State, sky: &Sky, compact: bool) -> El {
             .label(spoken)
             .child(text(&*name).font(LABEL).color(ink()).w_full().wrap())
             .child(text(&*about).font(SMALL).color(ink_soft()).w_full().wrap())
-            .on_press(move |s: &mut State| s.mission = i);
+            .on_press(press(move |s| s.mission = i));
         if on {
             e.fill(Color::WHITE.alpha(0.17))
                 .border(1.0, thread().alpha(0.85))
@@ -929,7 +933,7 @@ fn panel(s: &State, sky: &Sky, compact: bool) -> El {
     .key("begin")
     .align(Align::Center)
     .w_full()
-    .on_press(move |s: &mut State| s.ask(ask.clone()));
+    .on_press(press_and_wait(move |s| s.ask(ask.clone())));
     let question = if compact {
         TextStyle::new(15.0, 600.0).lh(21.0)
     } else {
@@ -956,7 +960,7 @@ fn panel(s: &State, sky: &Sky, compact: bool) -> El {
         .children(s.waiting_for_lesson().then(|| {
             row()
                 .justify_center()
-                .child(quiet("Cancelar").key("give-up").on_press(State::give_up))
+                .child(quiet("Cancelar").key("give-up").on_press(press_give_up))
         }))
 }
 
@@ -965,7 +969,7 @@ fn summary(s: &State, sky: &Sky, narrow: bool) -> El {
     let (title, line) = ending(sky);
     let stop = primary("Parar por hoje", true)
         .key("leave")
-        .on_press(State::leave);
+        .on_press(press(State::leave));
     let more = sky.next.as_ref().map(|next| {
         let ask = go(sky, s.minutes, Mission::NewIdea);
         let label = if s.busy() {
@@ -976,7 +980,7 @@ fn summary(s: &State, sky: &Sky, narrow: bool) -> El {
         quiet(&label)
             .key("light-next")
             .color(thread())
-            .on_press(move |s: &mut State| s.ask(ask.clone()))
+            .on_press(press(move |s| s.ask(ask.clone())))
     });
     let ways = if narrow {
         col().gap(8.0).items_center().child(stop).children(more)

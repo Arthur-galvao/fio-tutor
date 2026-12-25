@@ -117,6 +117,8 @@ fn control(label: &str, style: TextStyle) -> El {
         .motion(motion::SNAPPY)
         .role("button")
         .focusable(true)
+        // Tab reaches the page first; help and the top bar say otherwise.
+        .tab_index(1)
 }
 
 /// The one thing to do next. `ready` false keeps its place but steps back.
@@ -157,10 +159,12 @@ pub fn option() -> El {
         .motion(motion::SNAPPY)
         .role("button")
         .focusable(true)
+        .tab_index(1)
 }
 
 pub fn field(input: El, focused: bool) -> El {
     input
+        .tab_index(1)
         .w_full()
         .px(18.0)
         .py(14.0)
