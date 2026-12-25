@@ -43,7 +43,7 @@ O Fio não pergunta diagnóstico: ele se adapta ao que você acerta e à ajuda q
 
 ## Privacidade
 
-Seu histórico fica no seu computador. Durante a aula, o assunto, suas respostas e o ponto onde você parou vão para o Google, pelo Antigravity, e usam a cota da sua conta. Um texto seu vai junto e fica guardado no computador para as próximas aulas do mesmo assunto. O Fio não lê nem guarda as credenciais do Google e não é um produto do Google.
+Seu histórico fica no seu computador. Durante a aula, o assunto, suas respostas e o ponto onde você parou vão para o Google, pelo Antigravity, e usam a cota da sua conta. Um texto seu vai junto e fica guardado no computador para as próximas aulas do mesmo assunto, até você tocar em **Apagar o material guardado**. O Fio não lê nem guarda as credenciais do Google e não é um produto do Google.
 
 ## Para desenvolver
 

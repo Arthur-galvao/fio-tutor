@@ -610,6 +610,24 @@ impl Store {
             .optional()?)
     }
 
+    /// The topics that have a study text, by name.
+    pub fn topics_with_material(&self) -> Result<Vec<String>, StoreError> {
+        let mut statement = self.conn.prepare(
+            "SELECT t.name FROM materials m JOIN topics t ON t.id = m.topic_id ORDER BY t.name",
+        )?;
+        let names = statement.query_map([], |row| row.get(0))?;
+        Ok(names.collect::<Result<_, _>>()?)
+    }
+
+    /// Delete the study text of a topic. What was learned stays.
+    pub fn delete_material(&self, topic: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "DELETE FROM materials WHERE topic_id IN (SELECT id FROM topics WHERE name = ?1)",
+            [topic],
+        )?;
+        Ok(())
+    }
+
     /// Keep the place in a running session, in case the window is just closed.
     pub fn note_session(&self, session_id: i64, resume_note: &str) -> Result<(), StoreError> {
         self.conn.execute(
@@ -1062,6 +1080,18 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn one_material_is_deleted_and_the_topic_stays() {
+        let (store, topic, _concept) = seeded();
+        store.set_material(topic, "texto").unwrap();
+        assert_eq!(store.topics_with_material().unwrap(), ["Algebra"]);
+        store.delete_material("Outro").unwrap();
+        assert_eq!(store.topics_with_material().unwrap(), ["Algebra"]);
+        store.delete_material("Algebra").unwrap();
+        assert!(store.topics_with_material().unwrap().is_empty());
+        assert_eq!(store.topic_id("Algebra").unwrap(), Some(topic));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! What the app remembers between frames, and how an answer comes back.
 
 use rune::{LiveRev, TextEdit, Tx, WakeKey, Waker};
-use std::path::Path;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use tutor_core::lesson::{Ask, Engine, Home, Kind, Reply, Step, Topic, Trouble};
@@ -16,6 +17,9 @@ use crate::visual::snapped;
 
 const REPLY: WakeKey = WakeKey::new(0x6669_6f02);
 const SLOW: WakeKey = WakeKey::new(0x6669_6f03);
+const FILE: WakeKey = WakeKey::new(0x6669_6f04);
+/// How often to look whether a file has been read.
+const FILE_BEAT: Duration = Duration::from_millis(50);
 /// Seconds on the first screen before it says the wait is long.
 const SLOW_AFTER: f64 = 6.0;
 /// The demo answers after a beat, so the waiting state can be seen.
@@ -52,6 +56,13 @@ pub struct State {
     pub material_open: bool,
     /// Why the last file gave no text.
     pub material_note: Option<&'static str>,
+    /// Said when not all of the text fits in a lesson. Kept, since counting a
+    /// long text on every frame is slow.
+    material_cut: Option<String>,
+    /// A file being read on its own thread: a disk may take its time.
+    reading: Option<Receiver<Result<String, FileError>>>,
+    /// Topics that already have a stored text.
+    pub materials: Vec<String>,
     pub minutes: u8,
     /// Where the learner left each control of the visual.
     pub values: Vec<f64>,
@@ -95,6 +106,9 @@ impl State {
             material: TextEdit::new(""),
             material_open: false,
             material_note: None,
+            material_cut: None,
+            reading: None,
+            materials: Vec::new(),
             minutes: 5,
             values: Vec::new(),
             picked: None,
@@ -134,6 +148,7 @@ impl State {
         self.trouble = None;
         self.pending = None;
         self.topics.clear();
+        self.materials.clear();
         self.reviews = 0;
         self.page += 1;
     }
@@ -166,6 +181,7 @@ impl State {
         let Some(waker) = self.waker.clone() else {
             return;
         };
+        self.forget_draft();
         match self.parked.take() {
             Some(worker) => {
                 self.reset(worker, waker);
@@ -176,6 +192,12 @@ impl State {
             }
             None => self.go_live(waker),
         }
+    }
+
+    /// What was typed in the example is not for a real lesson.
+    fn forget_draft(&mut self) {
+        self.topic = TextEdit::new("");
+        self.drop_material();
     }
 
     /// Back to the first screen without waiting for what is on its way.
@@ -247,7 +269,7 @@ impl State {
 
     pub fn start(&mut self) {
         let topic = self.topic.text.trim().to_owned();
-        if topic.is_empty() {
+        if topic.is_empty() || self.reading_file() {
             return;
         }
         let minutes = self.minutes;
@@ -266,16 +288,40 @@ impl State {
         self.material = TextEdit::new("");
         self.material_open = false;
         self.material_note = None;
+        self.material_cut = None;
+        self.reading = None;
     }
 
-    /// Puts the text of a file in the field, if the field is still there.
-    pub fn load_material(&mut self, path: &Path) {
+    /// Starts to read a file into the field, if the field is still there.
+    pub fn load_material(&mut self, path: PathBuf) {
         if !self.material_open {
             return;
         }
-        self.material_note = match material::read_file(path) {
+        self.material_note = None;
+        let (done, reading) = channel();
+        std::thread::spawn(move || {
+            // Nobody listens any more when the material was taken away.
+            let _ = done.send(material::read_file(&path));
+        });
+        self.reading = Some(reading);
+    }
+
+    pub fn reading_file(&self) -> bool {
+        self.reading.is_some()
+    }
+
+    /// Takes the text of the file once it has been read.
+    fn receive_file(&mut self) -> bool {
+        let read = match self.reading.as_ref().map(Receiver::try_recv) {
+            None | Some(Err(TryRecvError::Empty)) => return false,
+            Some(Ok(read)) => read,
+            Some(Err(TryRecvError::Disconnected)) => Err(FileError::Unreadable),
+        };
+        self.reading = None;
+        self.material_note = match read {
             Ok(text) => {
                 self.material = TextEdit::new(&text);
+                self.material_changed();
                 None
             }
             Err(FileError::Unreadable) => Some("Não consegui abrir esse arquivo."),
@@ -283,20 +329,35 @@ impl State {
             Err(FileError::NotText) => Some("Não consegui ler esse arquivo como texto."),
             Err(FileError::Empty) => Some("Esse arquivo está vazio."),
         };
+        true
+    }
+
+    /// The text in the field is another one.
+    pub fn material_changed(&mut self) {
+        self.material_note = None;
+        // A character takes at least one byte, so a short text needs no count.
+        self.material_cut = (self.material.text.len() > MATERIAL_LIMIT)
+            .then(|| Material::new(&self.material.text))
+            .flatten()
+            .filter(Material::is_cut)
+            .map(|material| {
+                format!(
+                    "O texto tem {} caracteres. A aula vai usar só os primeiros {}.",
+                    thousands(material.total()),
+                    thousands(material.used()),
+                )
+            });
     }
 
     /// What to say when not all of the text fits in a lesson.
-    pub fn material_cut(&self) -> Option<String> {
-        // A character takes at least one byte, so a short text needs no count.
-        if self.material.text.len() <= MATERIAL_LIMIT {
-            return None;
-        }
-        let material = Material::new(&self.material.text).filter(Material::is_cut)?;
-        Some(format!(
-            "O texto tem {} caracteres. A aula vai usar só os primeiros {}.",
-            thousands(material.total()),
-            thousands(material.used()),
-        ))
+    pub fn material_cut(&self) -> Option<&str> {
+        self.material_cut.as_deref()
+    }
+
+    /// The typed topic has a stored text, and no new one is about to replace it.
+    pub fn uses_stored_material(&self) -> bool {
+        let topic = self.topic.text.trim();
+        self.material.text.trim().is_empty() && self.materials.iter().any(|name| name == topic)
     }
 
     pub fn send_answer(&mut self) {
@@ -337,6 +398,7 @@ impl State {
                 let Home {
                     engine,
                     topics,
+                    materials,
                     reviews,
                 } = home;
                 let moved = self.engine != engine
@@ -345,6 +407,7 @@ impl State {
                     || self.trouble.is_some();
                 self.engine = engine;
                 self.topics = topics;
+                self.materials = materials;
                 self.reviews = reviews;
                 self.step = None;
                 self.sky = None;
@@ -455,7 +518,10 @@ fn thousands(n: usize) -> String {
 }
 
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let mut changed = false;
+    let mut changed = s.receive_file();
+    if s.reading_file() {
+        tx.wake_after_key(FILE, FILE_BEAT);
+    }
     if let Some(pending) = &mut s.pending {
         if let Source::Live(worker) = &s.source {
             if let Some(reply) = worker.receive() {

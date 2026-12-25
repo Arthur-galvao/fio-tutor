@@ -73,6 +73,8 @@ pub enum Ask {
         minutes: u8,
         mission: Mission,
     },
+    /// Delete the stored text of this topic.
+    ForgetMaterial(String),
     /// Index into [`Home::topics`].
     Resume(usize),
     Review,
@@ -88,6 +90,8 @@ pub enum Ask {
 pub struct Home {
     pub engine: Engine,
     pub topics: Vec<Topic>,
+    /// Names of all topics whose lessons use a stored text of the learner.
+    pub materials: Vec<String>,
     pub reviews: usize,
 }
 

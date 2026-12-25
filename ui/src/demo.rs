@@ -55,6 +55,7 @@ fn home(engine: Engine) -> Reply {
     Reply::Home(Home {
         engine,
         topics: Demo::topics(),
+        materials: Vec::new(),
         reviews: 4,
     })
 }
@@ -286,7 +287,7 @@ impl Demo {
 
     pub fn reply(&mut self, ask: Ask) -> Reply {
         match ask {
-            Ask::Home => home(Engine::Ready),
+            Ask::Home | Ask::ForgetMaterial(_) => home(Engine::Ready),
             Ask::Install => home(Engine::SignedOut),
             Ask::SignIn => home(Engine::Ready),
             // The example is scripted: it has no use for the learner's text.

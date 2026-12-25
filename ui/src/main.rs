@@ -69,6 +69,12 @@ fn main() {
             ("install", |_| {}),
             ("sign-in", |s| s.engine = Engine::SignedOut),
             ("start", ready),
+            ("material", |s| {
+                ready(s);
+                s.topic = rune::TextEdit::new("Violão");
+                s.materials = vec!["Violão".into()];
+                s.material_open = true;
+            }),
             ("explain", |s| {
                 ready(s);
                 s.now(Ask::Resume(0));
@@ -317,6 +323,7 @@ mod tests {
         rt.state.receive(Reply::Home(Home {
             engine: Engine::SignedOut,
             topics: Vec::new(),
+            materials: Vec::new(),
             reviews: 0,
         }));
         settle(&mut rt);
@@ -889,6 +896,87 @@ mod tests {
         assert!(on_screen);
     }
 
+    /// Runs frames until the file has been read.
+    fn read(rt: &mut Runtime<State>) {
+        let start = Instant::now();
+        while rt.state.reading_file() {
+            assert!(start.elapsed() < Duration::from_secs(30), "no file");
+            std::thread::sleep(Duration::from_millis(5));
+            rt.frame(1.0 / 60.0);
+        }
+        settle(rt);
+    }
+
+    #[test]
+    fn a_file_still_being_read_holds_the_lesson_and_can_be_dropped() {
+        let mut rt = topic_page();
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Juros".into()));
+        press(&mut rt, "use-material");
+        rt.state
+            .load_material(std::env::temp_dir().join("fio-no-such-file.txt"));
+        rt.state.start();
+        assert!(!rt.state.busy(), "the lesson would start without the text");
+        rt.state.drop_material();
+        assert!(!rt.state.reading_file());
+        rt.state.start();
+        assert!(rt.state.busy());
+    }
+
+    #[test]
+    fn what_was_typed_in_the_example_does_not_reach_a_real_lesson() {
+        let (mut rt, dir, _) = live("lesson");
+        // Opened during a check, the example keeps the worker for later.
+        rt.state.ask(Ask::Home);
+        rt.state.try_demo();
+        rt.state.leave();
+        settle(&mut rt);
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Diário".into()));
+        press(&mut rt, "use-material");
+        rt.ime(rune::Ime::Commit("Texto particular.".into()));
+        settle(&mut rt);
+        assert_eq!(rt.state.material.text, "Texto particular.");
+        rt.state.leave_demo();
+        wait(&mut rt);
+        assert!(!rt.state.is_demo());
+        assert_eq!(rt.state.topic.text, "");
+        assert_eq!(rt.state.material.text, "");
+        assert!(!rt.state.material_open);
+        rt.state.close().expect("the worker runs").join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stored_material_is_shown_and_can_be_deleted() {
+        let (mut rt, dir, _) = live("lesson");
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Juros".into()));
+        press(&mut rt, "use-material");
+        rt.ime(rune::Ime::Commit("Juros sobre juros.".into()));
+        settle(&mut rt);
+        press(&mut rt, "start");
+        wait(&mut rt);
+        rt.state.leave();
+        wait(&mut rt);
+        assert!(rt.find("forget-0").is_some());
+        assert!(rt.find("forget-typed").is_none());
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Juros".into()));
+        settle(&mut rt);
+        assert!(rt.find("forget-typed").is_some());
+        press(&mut rt, "forget-typed");
+        wait(&mut rt);
+        assert!(rt.find("forget-typed").is_none());
+        assert!(rt.find("forget-0").is_none());
+        assert!(rt.find("topic-0").is_some());
+        assert_eq!(focused(&rt).as_deref(), Some("topic"));
+        let store = Store::open(dir.join("fio.db")).unwrap();
+        assert_eq!(store.material("Juros").unwrap(), None);
+        rt.state.close().expect("the worker runs").join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_text_file_fills_the_field() {
         let dir = std::env::temp_dir().join(format!("fio-file-{}", std::process::id()));
@@ -900,10 +988,12 @@ mod tests {
         press(&mut rt, "open-file");
         let (_, options) = rt.file_dialog().expect("the system window is asked for");
         assert_eq!(options.filters[0].1, ["txt", "md"]);
-        rt.state.load_material(&path);
+        rt.state.load_material(path);
+        read(&mut rt);
         assert_eq!(rt.state.material.text, "ação\nfim");
         assert_eq!(rt.state.material_note, None);
-        rt.state.load_material(&dir.join("sumiu.txt"));
+        rt.state.load_material(dir.join("sumiu.txt"));
+        read(&mut rt);
         assert_eq!(rt.state.material.text, "ação\nfim");
         assert!(rt.state.material_note.is_some());
         let _ = std::fs::remove_dir_all(&dir);

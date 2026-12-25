@@ -351,6 +351,11 @@ impl<A: Agent> Tutor<A> {
                 minutes,
                 mission,
             } => self.mission(topic, minutes, mission),
+            Ask::ForgetMaterial(topic) => {
+                self.store.delete_material(&topic)?;
+                self.material = None;
+                self.home()
+            }
             Ask::Resume(index) => {
                 let topic = self.topics.get(index).cloned().ok_or(Fail::OutOfPlace)?;
                 self.begin(topic.name, 15, Some(topic.resume), Plan::Open, None)
@@ -392,6 +397,7 @@ impl<A: Agent> Tutor<A> {
         Ok(Reply::Home(Home {
             engine: self.engine,
             topics: self.topics.clone(),
+            materials: self.store.topics_with_material()?,
             reviews,
         }))
     }
@@ -983,6 +989,7 @@ impl<A: Agent> Tutor<A> {
         Reply::Home(Home {
             engine: self.engine,
             topics: self.topics.clone(),
+            materials: self.store.topics_with_material().unwrap_or_default(),
             reviews: self.due(None).map_or(0, |due| due.len()),
         })
     }

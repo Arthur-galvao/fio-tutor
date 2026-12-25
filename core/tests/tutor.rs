@@ -402,6 +402,23 @@ fn a_lesson_without_material_says_nothing_about_it() {
 }
 
 #[test]
+fn a_forgotten_material_is_deleted_and_not_told_again() {
+    let mut bench = Bench::new("lesson");
+    with_material(&mut bench, "A mitose tem quatro fases.");
+    bench.step(Ask::Stop);
+    assert_eq!(bench.home().materials, ["Juros"]);
+    match bench.tutor.handle(Ask::ForgetMaterial("Juros".into())) {
+        Reply::Home(home) => {
+            assert!(home.materials.is_empty());
+            assert_eq!(home.topics[0].name, "Juros", "what was learned stays");
+        }
+        other => panic!("expected the first screen, got {other:?}"),
+    }
+    bench.step(Ask::Resume(0));
+    assert_eq!(told(&bench.prompts()).len(), 1);
+}
+
+#[test]
 fn stopping_and_coming_back_tells_the_material_again() {
     let mut bench = Bench::new("lesson");
     with_material(&mut bench, "A mitose tem quatro fases.");

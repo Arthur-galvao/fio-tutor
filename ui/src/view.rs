@@ -352,7 +352,7 @@ fn connect(s: &State, engine: Engine) -> El {
 }
 
 fn start(s: &State, look: Look) -> El {
-    let ready = !s.topic.text.trim().is_empty() && !s.busy();
+    let ready = !s.topic.text.trim().is_empty() && !s.busy() && !s.reading_file();
     let input = field(
         text_input(&s.topic, BODY).placeholder("Escreva do seu jeito", ink_faint()),
         s.topic.focused,
@@ -427,7 +427,7 @@ fn start(s: &State, look: Look) -> El {
                         .color(ink_faint()),
                 )
                 .children(s.topics.iter().enumerate().map(|(i, topic)| {
-                    option()
+                    let open = option()
                         .key(format!("topic-{i}"))
                         .label(format!("{}. {}", topic.name, topic.resume))
                         .child(text(&*topic.name).font(LABEL).color(ink()))
@@ -444,7 +444,13 @@ fn start(s: &State, look: Look) -> El {
                                 let (topic, minutes) = (name.clone(), s.minutes);
                                 s.ask(Ask::Open { topic, minutes });
                             }
-                        }))
+                        }));
+                    let stored = s.materials.contains(&topic.name);
+                    col().w_full().gap(2.0).child(open).children(
+                        stored.then(|| {
+                            row().child(forget_material(&topic.name, format!("forget-{i}")))
+                        }),
+                    )
                 })),
         );
     }
@@ -454,8 +460,41 @@ fn start(s: &State, look: Look) -> El {
     page
 }
 
+/// Deletes the stored text of a topic; the button also says that there is one.
+fn forget_material(topic: &str, key: String) -> El {
+    let name = topic.to_owned();
+    quiet("Apagar o material guardado")
+        .key(key)
+        .label(format!("Apagar o material guardado de {topic}"))
+        .on_press(press_and_wait(move |s| {
+            s.ask(Ask::ForgetMaterial(name.clone()));
+        }))
+}
+
 /// Studying from the learner's own text: one quiet line until it is wanted.
 fn own_material(s: &State) -> El {
+    let stored = s.uses_stored_material().then(|| {
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(
+                text("Você já tem um material guardado neste assunto, e a aula vai usar ele.")
+                    .role("status")
+                    .font(SMALL)
+                    .color(ink())
+                    .w_full()
+                    .wrap(),
+            )
+            .child(row().child(forget_material(s.topic.text.trim(), "forget-typed".into())))
+    });
+    col()
+        .w_full()
+        .gap(8.0)
+        .children(stored)
+        .child(material_field(s))
+}
+
+fn material_field(s: &State) -> El {
     if !s.material_open {
         return row().child(quiet("Usar meu material").key("use-material").on_press(
             |s: &mut State, tx: &mut Tx| {
@@ -470,10 +509,8 @@ fn own_material(s: &State) -> El {
         .key("material")
         .label("Seu material")
         .return_inserts_newline(true)
-        .on_edit(|s: &mut State| {
-            s.material_note = None;
-            &mut s.material
-        })
+        .on_edit(|s: &mut State| &mut s.material)
+        .on_input_change(|s: &mut State, _: &mut Tx| s.material_changed())
         .on_submit(|s: &mut State, _: &mut Tx| {
             s.pressed(true);
             s.start();
@@ -484,13 +521,12 @@ fn own_material(s: &State) -> El {
         .child(area(input, s.material.focused));
     let notes = [
         s.material_cut(),
-        s.material_note.map(String::from),
-        s.is_demo()
-            .then(|| "A aula de exemplo não usa o seu material.".to_owned()),
+        s.material_note,
+        s.reading_file().then_some("Abrindo o arquivo…"),
     ];
     for note in notes.into_iter().flatten() {
         block = block.child(
-            text(note)
+            text(note.to_owned())
                 .role("status")
                 .font(SMALL)
                 .color(ink())
@@ -500,7 +536,11 @@ fn own_material(s: &State) -> El {
     }
     block
         .child(
-            text("O texto vai para o Google junto com a aula, pelo Antigravity, usa a cota da sua conta e fica guardado neste computador para as próximas aulas deste assunto.")
+            text(if s.is_demo() {
+                "A aula de exemplo não usa o seu material: ele não é enviado nem guardado."
+            } else {
+                "O texto vai para o Google junto com a aula, pelo Antigravity, usa a cota da sua conta e fica guardado neste computador para as próximas aulas deste assunto, até você apagar aqui."
+            })
                 .font(SMALL)
                 .color(ink_faint())
                 .w_full()
@@ -529,7 +569,7 @@ fn open_file(s: &mut State, tx: &mut Tx) {
     }
     .filter("Texto", &["txt", "md"]);
     tx.open_file(options, |s: &mut State, result, _| match result {
-        Ok(Some(path)) => s.load_material(&path),
+        Ok(Some(path)) => s.load_material(path),
         Ok(None) => {}
         Err(_) => s.material_note = Some("Não consegui abrir a janela de arquivos."),
     });
