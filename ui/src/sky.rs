@@ -50,7 +50,7 @@ const SKY: [Place; PLACES] = [
     (98.0, 588.0, Side::Below, 0.0, None, 0.0),
     (150.0, 492.0, Side::Above, 0.0, Some(0), 14.0),
     (262.0, 538.0, Side::Below, 0.0, Some(1), -16.0),
-    (352.0, 424.0, Side::Right, -40.0, Some(2), 14.0),
+    (352.0, 424.0, Side::Right, -14.0, Some(2), 14.0),
     (222.0, 344.0, Side::Left, 0.0, Some(3), 16.0),
     (368.0, 266.0, Side::Right, 12.0, Some(4), -20.0),
     (478.0, 526.0, Side::Below, 0.0, Some(3), -16.0),
@@ -226,6 +226,8 @@ pub fn wide(sky: &Sky, end: bool) -> Layout {
         let [x, y] = node.at;
         let height = node.label_height();
         let (left, top) = match side {
+            // A name raised beside its star grows upward as it gets longer.
+            Side::Right if drop < 0.0 => (x + 20.0, y - 9.0 + drop - (height - LINE)),
             Side::Right => (x + 20.0, y - 9.0 + drop),
             Side::Left => (x - 20.0 - LABEL_WIDTH, y - 9.0),
             Side::Above => (x - LABEL_WIDTH / 2.0, y - 18.0 - height),
@@ -268,6 +270,7 @@ pub fn wide(sky: &Sky, end: bool) -> Layout {
             hot: from.fresh || to.fresh,
         });
     }
+    join_the_groups(&nodes, &mut links);
     links.extend(to_the_next(&nodes, &links));
     let height = if end {
         nodes
@@ -363,6 +366,61 @@ fn is_clear(link: &Link, nodes: &[Node], links: &[Link]) -> bool {
     free && !links.iter().any(|other| cross(link, other))
 }
 
+/// The bows a thread may take to find a clear way, in order of preference.
+const BOWS: [f32; 11] = [
+    14.0, -14.0, 28.0, -28.0, 0.0, 48.0, -48.0, 72.0, -72.0, 100.0, -100.0,
+];
+
+/// Which lit stars `links` join together, as one group number for each node.
+fn groups(nodes: &[Node], links: &[Link]) -> Vec<usize> {
+    let mut group: Vec<usize> = (0..nodes.len()).collect();
+    for link in links.iter().filter(|link| !link.dotted) {
+        let of = |at: [f32; 2]| nodes.iter().position(|n| n.at == at);
+        if let (Some(a), Some(b)) = (of(link.a), of(link.b)) {
+            let (keep, gone) = (group[a], group[b]);
+            for other in &mut group {
+                if *other == gone {
+                    *other = keep;
+                }
+            }
+        }
+    }
+    group
+}
+
+/// Once older ideas leave the sky, their threads go with them. Ties what is
+/// left back together by the shortest clear ways.
+fn join_the_groups(nodes: &[Node], links: &mut Vec<Link>) {
+    let lit = || (0..nodes.len()).filter(|&i| nodes[i].star.is_some());
+    loop {
+        let group = groups(nodes, links);
+        let mut pairs: Vec<(usize, usize)> = lit()
+            .flat_map(|a| lit().map(move |b| (a, b)))
+            .filter(|&(a, b)| a < b && group[a] != group[b])
+            .collect();
+        let apart = |&(a, b): &(usize, usize)| {
+            let [ax, ay] = nodes[a].at;
+            (nodes[b].at[0] - ax).hypot(nodes[b].at[1] - ay)
+        };
+        pairs.sort_by(|one, other| apart(one).total_cmp(&apart(other)));
+        let found = pairs.iter().find_map(|&(a, b)| {
+            BOWS.iter()
+                .map(|&bow| Link {
+                    a: nodes[a].at,
+                    b: nodes[b].at,
+                    bow,
+                    dotted: false,
+                    hot: nodes[a].fresh || nodes[b].fresh,
+                })
+                .find(|link| is_clear(link, nodes, links))
+        });
+        match found {
+            Some(link) => links.push(link),
+            None => return,
+        }
+    }
+}
+
 /// The dotted thread, from the lit star nearest to the next idea that has a
 /// clear way there.
 fn to_the_next(nodes: &[Node], links: &[Link]) -> Option<Link> {
@@ -372,7 +430,7 @@ fn to_the_next(nodes: &[Node], links: &[Link]) -> Option<Link> {
     lit.sort_by(|a, b| away(a).total_cmp(&away(b)));
     let ways = |from: &Node| {
         let (a, b, hot) = (from.at, next.at, from.fresh);
-        [14.0, -14.0, 28.0, -28.0, 0.0, 48.0, -48.0, 72.0, -72.0].map(|bow| Link {
+        BOWS.map(|bow| Link {
             a,
             b,
             bow,
@@ -763,6 +821,18 @@ fn short(name: &str) -> String {
     middle(name, 26)
 }
 
+/// Shorter words for a window too low to hold the full ones.
+fn in_one_line(sky: &Sky, mission: Mission, name: String, about: String) -> (String, String) {
+    match mission {
+        Mission::NewIdea => (middle(&name, 34), about),
+        Mission::Review => (name, "Sem IA".to_owned()),
+        Mission::Challenge => (
+            format!("Desafio: {} ideias seguidas", sky.challenge().len()),
+            about,
+        ),
+    }
+}
+
 /// What a mission is called and what it asks of the learner.
 pub fn mission_words(sky: &Sky, mission: Mission, minutes: u8) -> (String, String) {
     match mission {
@@ -821,17 +891,22 @@ fn go(sky: &Sky, minutes: u8, mission: Mission) -> Ask {
 }
 
 /// "O que você quer fazer hoje?"
-fn panel(s: &State, sky: &Sky) -> El {
+fn panel(s: &State, sky: &Sky, compact: bool) -> El {
     let missions = sky.missions();
     let picked = s.mission.min(missions.len() - 1);
     let options = missions.iter().enumerate().map(|(i, &mission)| {
-        let (name, about) = mission_words(sky, mission, s.minutes);
+        let (mut name, mut about) = mission_words(sky, mission, s.minutes);
+        let spoken = format!("{name}. {about}");
+        if compact {
+            (name, about) = in_one_line(sky, mission, name, about);
+        }
         let on = i == picked;
         let e = option()
+            .py(if compact { 9.0 } else { 13.0 })
             .key(format!("mission-{i}"))
             .role("radio")
             .checked(on)
-            .label(format!("{name}. {about}"))
+            .label(spoken)
             .child(text(&*name).font(LABEL).color(ink()).w_full().wrap())
             .child(text(&*about).font(SMALL).color(ink_soft()).w_full().wrap())
             .on_press(move |s: &mut State| s.mission = i);
@@ -855,19 +930,29 @@ fn panel(s: &State, sky: &Sky) -> El {
     .align(Align::Center)
     .w_full()
     .on_press(move |s: &mut State| s.ask(ask.clone()));
+    let question = if compact {
+        TextStyle::new(15.0, 600.0).lh(21.0)
+    } else {
+        TextStyle::new(19.0, 600.0).lh(26.0)
+    };
     col()
-        .gap(9.0)
+        .gap(if compact { 6.0 } else { 9.0 })
         .child(
             text("O que você quer fazer hoje?")
-                .font(TextStyle::new(19.0, 600.0).lh(26.0))
+                .font(question)
                 .color(ink())
                 .w_full()
                 .wrap()
                 .role("heading")
-                .pb(4.0),
+                .pb(if compact { 0.0 } else { 4.0 }),
         )
         .children(options)
-        .child(col().w_full().pt(6.0).child(begin))
+        .child(
+            col()
+                .w_full()
+                .pt(if compact { 2.0 } else { 6.0 })
+                .child(begin),
+        )
         .children(s.waiting_for_lesson().then(|| {
             row()
                 .justify_center()
@@ -908,40 +993,49 @@ fn summary(s: &State, sky: &Sky, narrow: bool) -> El {
 /// The sky of a topic, or with `end` the close of a session.
 pub fn page(s: &State, sky: &Sky, end: bool, look: Look, window: f32) -> El {
     let narrow = window < WIDE_MIN;
+    // Too low for everything: the way to begin has to stay on screen.
+    let compact = narrow && look.short;
     let layout = if narrow {
         column(sky, end, (window - 28.0).min(600.0))
     } else {
         wide(sky, end)
     };
     let drawing = constellation(&layout, end, &s.twinkle, s.backdrop.clock());
-    let title = col()
-        .gap(4.0)
-        .child(heading(&format!(
-            "Seu céu de {}",
-            inside_a_sentence(&sky.topic)
-        )))
-        .child(sentence(&count_line(sky.stars.len(), layout.hidden)));
+    let name = heading(&format!("Seu céu de {}", inside_a_sentence(&sky.topic)));
+    let count = sentence(&count_line(sky.stars.len(), layout.hidden));
     let sheet = |inside: El, key: &'static str| {
         look.glass(col(), 30.0)
             .key(key)
-            .padding(if look.narrow { 20.0 } else { 24.0 })
+            .padding(match (compact, look.narrow) {
+                (true, _) => 14.0,
+                (false, true) => 20.0,
+                (false, false) => 24.0,
+            })
             .shrink_by(0.0)
             .child(inside)
     };
     let width = layout.width;
     match (end, narrow) {
         (false, false) => {
-            let title = placed(title.w(520.0), 40.0, 18.0, &layout);
-            let side = sheet(panel(s, sky), "sheet").w(318.0);
+            let title = col().gap(4.0).child(name).child(count).w(520.0);
+            let title = placed(title, 40.0, 18.0, &layout);
+            let side = sheet(panel(s, sky, false), "sheet").w(318.0);
             let side = placed(side, 634.0, 112.0, &layout);
             drawing.child(title).child(side)
         }
         // Narrow: what can be done comes first, so it is reached first.
+        (false, true) if compact => col()
+            .w(width)
+            .gap(8.0)
+            .child(name)
+            .child(sheet(panel(s, sky, true), "sheet").w_full())
+            .child(count)
+            .child(drawing),
         (false, true) => col()
             .w(width)
             .gap(16.0)
-            .child(title)
-            .child(sheet(panel(s, sky), "sheet").w_full())
+            .child(col().gap(4.0).child(name).child(count))
+            .child(sheet(panel(s, sky, false), "sheet").w_full())
             .child(drawing),
         (true, false) => col()
             .w(width)
@@ -1068,6 +1162,44 @@ mod tests {
                     }
                     let dotted = layout.links.iter().filter(|l| l.dotted).count();
                     assert_eq!(dotted, usize::from(lit > 0), "{lit}");
+                    for link in layout.links.iter().filter(|l| !l.dotted) {
+                        for node in layout.nodes.iter().filter(|n| n.named) {
+                            let [x, y, w, h] = node.label;
+                            for step in 0..=60 {
+                                let [px, py] = curve(link, 0.0, step as f32 / 60.0);
+                                assert!(
+                                    !overlap(
+                                        [x + 4.0, y + 3.0, w - 8.0, h - 6.0],
+                                        [px, py, 0.5, 0.5]
+                                    ),
+                                    "{lit}: through the name of {}",
+                                    node.name
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_lit_star_is_joined_to_the_others() {
+        for lit in 1..=40 {
+            for next in [true, false] {
+                for end in [false, true] {
+                    let sky = sky(lit, next);
+                    for layout in [wide(&sky, end), column(&sky, end, 392.0)] {
+                        let group = groups(&layout.nodes, &layout.links);
+                        let lit_groups: Vec<usize> = (0..layout.nodes.len())
+                            .filter(|&i| layout.nodes[i].star.is_some())
+                            .map(|i| group[i])
+                            .collect();
+                        assert!(
+                            lit_groups.iter().all(|g| *g == lit_groups[0]),
+                            "{lit} lit, next {next}, end {end}: {lit_groups:?}"
+                        );
+                    }
                 }
             }
         }
