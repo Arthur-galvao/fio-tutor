@@ -8,6 +8,7 @@ use std::time::Duration;
 use tutor_core::acp::AcpConfig;
 use tutor_core::agy::AgyError;
 use tutor_core::lesson::{Ask, Kind, Reply, Step, Trouble};
+use tutor_core::schedule::{Rating, next_review};
 use tutor_core::sky::{Mission, Sky};
 use tutor_core::store::{NewAttempt, Store};
 use tutor_core::tutor::{Agent, Tutor};
@@ -93,6 +94,7 @@ impl Bench {
         let store = Store::open(self.dir.path().join("fio.db")).unwrap();
         let now = self.clock.load(Ordering::SeqCst);
         let topic = store.ensure_topic("Juros", now).unwrap();
+        let session = store.start_topic_session(topic, now).unwrap();
         for name in names {
             let concept = store.ensure_concept(topic, name).unwrap();
             let item = store
@@ -101,7 +103,7 @@ impl Bench {
             store
                 .record_attempt(&NewAttempt {
                     item_id: item,
-                    session_id: None,
+                    session_id: Some(session),
                     answer: "resposta".into(),
                     correct: true,
                     confidence: 3,
@@ -162,6 +164,85 @@ fn help_mistakes_and_half_memories_light_nothing() {
     bench.step(Ask::Answer("acho que sim".into()));
     let done = bench.step(Ask::Answer("Mais ou menos".into()));
     assert!(done.sky.unwrap().stars.is_empty());
+}
+
+#[test]
+fn retrying_after_the_answer_was_shown_lights_nothing() {
+    let mut bench = Bench::new();
+    bench.reach_question();
+    bench.step(Ask::Answer("R$ 120".into()));
+    assert_eq!(bench.step(Ask::Continue).kind, Kind::Question);
+    bench.step(Ask::Answer("R$ 121".into()));
+    let end = bench.step(Ask::Stop).sky.unwrap();
+    assert!(end.stars.is_empty() && end.practiced);
+
+    // A later lesson asks without having just shown the answer.
+    assert_eq!(bench.mission(Mission::NewIdea).kind, Kind::Explain);
+    assert_eq!(bench.step(Ask::Continue).kind, Kind::Question);
+    bench.step(Ask::Answer("R$ 121".into()));
+    let end = bench.step(Ask::Stop).sky.unwrap();
+    assert_eq!(names(&end), ["juro sobre juro"]);
+}
+
+#[test]
+fn a_self_rated_review_cannot_light_a_star() {
+    let mut bench = Bench::new();
+    bench.reach_question();
+    bench.step(Ask::Answer("R$ 120".into()));
+    bench.step(Ask::Stop);
+
+    bench.pass_a_month();
+    assert!(bench.mission(Mission::Review).review);
+    bench.step(Ask::Answer("um palpite errado".into()));
+    let done = bench.step(Ask::Answer("Lembrei".into()));
+    assert!(done.sky.unwrap().stars.is_empty());
+    assert!(bench.open().stars.is_empty());
+}
+
+#[test]
+fn a_topic_review_is_not_crowded_out_by_other_topics() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("fio.db")).unwrap();
+    let memory = next_review(None, Rating::Good, 0.0, 1).unwrap().memory;
+    // The other topics are overdue for longer than the first one.
+    let [juros, _, _] = [("Juros", 30), ("Violão", 10), ("Cozinha", 20)].map(|(name, due_at)| {
+        let topic = store.ensure_topic(name, 1).unwrap();
+        for n in 0..8 {
+            let concept = store.ensure_concept(topic, &format!("ideia {n}")).unwrap();
+            for question in ["primeira", "segunda"] {
+                let item = store
+                    .create_item(concept, question, "resposta", "recall", 1)
+                    .unwrap();
+                let attempt = NewAttempt {
+                    item_id: item,
+                    session_id: None,
+                    answer: "resposta".into(),
+                    correct: true,
+                    confidence: 3,
+                    hints_used: 0,
+                    latency_ms: 1,
+                    created_at: 1,
+                };
+                store
+                    .record_attempt_with_memory(&attempt, &memory, "review", due_at, 1)
+                    .unwrap();
+            }
+        }
+        topic
+    });
+
+    let due = store.due_concepts(100, Some(juros), 5).unwrap();
+    assert_eq!(due.len(), 5);
+    assert!(
+        due.iter()
+            .all(|item| item.due_at == 30 && item.question == "primeira")
+    );
+    let mut concepts: Vec<i64> = due.iter().map(|item| item.concept_id).collect();
+    concepts.dedup();
+    assert_eq!(concepts.len(), 5);
+    // Without a topic, the longest overdue come first.
+    let all = store.due_concepts(100, None, 5).unwrap();
+    assert!(all.iter().all(|item| item.due_at == 10));
 }
 
 #[test]

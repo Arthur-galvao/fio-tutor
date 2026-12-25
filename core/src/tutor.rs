@@ -135,6 +135,38 @@ struct Lesson {
     claimed_known: bool,
     /// The learner answered at least once without help.
     checked: bool,
+    /// Questions answered wrong, whose answer the feedback then showed.
+    revealed: Vec<Revealed>,
+}
+
+/// Asking one of these again is not an unaided question.
+struct Revealed {
+    concept: String,
+    question: String,
+    answer: String,
+}
+
+impl Revealed {
+    fn of(check: &Check) -> Revealed {
+        let plain = |text: &str| {
+            text.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        Revealed {
+            concept: plain(&check.concept),
+            question: plain(&check.question),
+            answer: plain(&check.answer),
+        }
+    }
+
+    /// The same idea, asked in the same words or with the same answer.
+    fn gives_away(&self, check: &Check) -> bool {
+        let other = Revealed::of(check);
+        self.concept == other.concept
+            && (self.question == other.question || self.answer == other.answer)
+    }
 }
 
 struct Review {
@@ -594,6 +626,7 @@ impl<A: Agent> Tutor<A> {
             hints: 0,
             claimed_known: false,
             checked: false,
+            revealed: Vec::new(),
         });
         self.show(turn)
     }
@@ -709,6 +742,9 @@ impl<A: Agent> Tutor<A> {
             created_at: now,
         };
         record(&self.store, concept, &attempt)?;
+        if !correct {
+            lesson.revealed.push(Revealed::of(&pending.check));
+        }
         pending.saved = true;
         lesson.practiced = true;
         Ok(())
@@ -733,8 +769,13 @@ impl<A: Agent> Tutor<A> {
             .check
             .filter(|_| step.kind == Kind::Question)
             .map(|check| Pending {
+                // A retry after the answer was shown counts as helped.
+                hints: if lesson.revealed.iter().any(|seen| seen.gives_away(&check)) {
+                    lesson.hints.max(1)
+                } else {
+                    lesson.hints
+                },
                 check,
-                hints: lesson.hints,
                 claimed_known: lesson.claimed_known,
                 asked: Instant::now(),
                 saved: false,
@@ -791,20 +832,7 @@ impl<A: Agent> Tutor<A> {
     /// One question per concept, soonest due first, up to the cap. With a topic,
     /// only that topic's concepts.
     fn due(&self, topic: Option<i64>) -> Result<Vec<DueItem>, Fail> {
-        let mut seen = HashSet::new();
-        let mut due = self.store.due_items((self.clock)(), usize::MAX >> 1)?;
-        due.retain(|item| seen.insert(item.concept_id));
-        if let Some(topic) = topic {
-            let inside: HashSet<i64> = self
-                .store
-                .concept_lights(topic)?
-                .into_iter()
-                .map(|concept| concept.id)
-                .collect();
-            due.retain(|item| inside.contains(&item.concept_id));
-        }
-        due.truncate(REVIEW_CAP);
-        Ok(due)
+        Ok(self.store.due_concepts((self.clock)(), topic, REVIEW_CAP)?)
     }
 
     fn start_review(&mut self, topic: Option<(i64, String)>) -> Result<Reply, Fail> {

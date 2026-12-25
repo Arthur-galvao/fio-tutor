@@ -415,6 +415,38 @@ impl Store {
         Ok(rows)
     }
 
+    /// One item for each due concept, soonest first, filtered to a topic
+    /// before the limit applies.
+    pub fn due_concepts(
+        &self,
+        now: i64,
+        topic_id: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<DueItem>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT i.id, i.concept_id, i.question, i.expected_answer, i.kind, c.due_at
+             FROM concepts c
+             JOIN items i ON i.id = (SELECT MIN(id) FROM items WHERE concept_id = c.id)
+             WHERE c.due_at IS NOT NULL AND c.due_at <= ?1
+                   AND (?2 IS NULL OR c.topic_id = ?2)
+             ORDER BY c.due_at, i.id
+             LIMIT ?3",
+        )?;
+        let rows = stmt
+            .query_map(params![now, topic_id, limit as i64], |row| {
+                Ok(DueItem {
+                    item_id: row.get(0)?,
+                    concept_id: row.get(1)?,
+                    question: row.get(2)?,
+                    expected_answer: row.get(3)?,
+                    kind: row.get(4)?,
+                    due_at: row.get(5)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// Every table as one JSON document: `{ "schemaVersion": 1, "topics": [...], ... }`.
     pub fn export_json(&self) -> Result<Value, StoreError> {
         let mut doc = Map::new();
@@ -500,14 +532,15 @@ impl Store {
     }
 
     /// Every concept of a topic, with the answer that lit it. Only a right
-    /// answer with no hints counts; `confidence >= 3` leaves out a review the
-    /// learner only half remembered.
+    /// answer with no hints, given in a lesson, counts. Reviews are rated by
+    /// the learner after seeing the expected answer and are saved without a
+    /// session, so they cannot light a star for the first time.
     pub fn concept_lights(&self, topic_id: i64) -> Result<Vec<ConceptLight>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT c.id, c.name, c.due_at,
                  (SELECT MIN(a.id) FROM attempts a JOIN items i ON i.id = a.item_id
                   WHERE i.concept_id = c.id AND a.correct = 1 AND a.hints_used = 0
-                        AND a.confidence >= 3)
+                        AND a.session_id IS NOT NULL)
              FROM concepts c WHERE c.topic_id = ?1 ORDER BY c.id",
         )?;
         let rows = stmt
