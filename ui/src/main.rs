@@ -522,6 +522,27 @@ mod tests {
     }
 
     #[test]
+    fn the_end_of_a_session_comes_to_rest() {
+        let mut rt = app();
+        press(&mut rt, "next");
+        press(&mut rt, "next");
+        press(&mut rt, "topic-1");
+        press(&mut rt, "begin");
+        press(&mut rt, "stop");
+        assert!(rt.state.step.as_ref().unwrap().sky.is_some());
+        let clock = rt.state.backdrop.clock();
+        let before = clock.get();
+        settle(&mut rt);
+        assert!(clock.get() > before, "still gliding at first");
+        for _ in 0..4 {
+            settle(&mut rt);
+        }
+        let rest = clock.get();
+        settle(&mut rt);
+        assert_eq!(clock.get(), rest);
+    }
+
+    #[test]
     fn the_sky_leads_back_to_the_start() {
         let mut rt = sized(420.0, 480.0);
         rt.state.ask(Ask::Home);

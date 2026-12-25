@@ -19,6 +19,9 @@ const WAKE: WakeKey = WakeKey::new(0x6669_6f01);
 const PULSE: f32 = 1.5;
 /// How quickly the flow gathers and loses speed, per second.
 const EASE: f64 = 1.3;
+/// How long the threads keep their speed on a closing screen. Slowing down
+/// takes about three and a half seconds more.
+const LINGER: f64 = 2.5;
 
 pub struct Backdrop {
     pub paused: bool,
@@ -29,6 +32,7 @@ pub struct Backdrop {
     pub calm: bool,
     speed: f64,
     last: Option<f64>,
+    closing_since: Option<f64>,
     phase: Live<f32>,
     dim: Live<f32>,
     /// 0 to 1 while the glint crosses; 1 is off.
@@ -46,6 +50,7 @@ impl Default for Backdrop {
             calm: false,
             speed: 0.0,
             last: None,
+            closing_since: None,
             phase: Live::new(4.0),
             dim: Live::new(0.0),
             glint: Live::new(1.0),
@@ -57,6 +62,16 @@ impl Default for Backdrop {
 impl Backdrop {
     fn still(&self) -> bool {
         self.paused || self.reduced.get() || !self.focused
+    }
+
+    /// Whether a closing screen that has been up since `closing` became true
+    /// should still flow.
+    pub fn linger(&mut self, closing: bool, now: f64) -> bool {
+        if !closing {
+            self.closing_since = None;
+            return false;
+        }
+        now - *self.closing_since.get_or_insert(now) < LINGER
     }
 
     /// Sends one glint along the threads.

@@ -307,10 +307,13 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             }
         }
     }
-    // The sky is looked at, not read: the threads keep drifting behind it.
-    let sky = s.sky.is_some() || s.step.as_ref().is_some_and(|step| step.sky.is_some());
+    // The sky is looked at, not read: the threads keep drifting behind it. At
+    // the end of a session they glide on for a moment, then rest.
+    let closing = s.step.as_ref().is_some_and(|step| step.sky.is_some());
+    let sky = s.sky.is_some() || closing;
     let reading = s.step.is_some() && !sky;
-    let flowing = !reading || s.busy();
+    let lingering = s.backdrop.linger(closing, now);
+    let flowing = if closing { lingering } else { !reading } || s.busy();
     s.backdrop.calm = sky && s.trouble.is_none();
     if s.backdrop.tick(now, flowing, reading, tx) && sky {
         s.twinkle.bump();
