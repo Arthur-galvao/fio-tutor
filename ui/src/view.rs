@@ -349,6 +349,7 @@ fn connect(s: &State, engine: Engine) -> El {
                 .w_full()
                 .wrap(),
         )
+        .children(stored_materials(s))
 }
 
 fn start(s: &State, look: Look) -> El {
@@ -427,7 +428,7 @@ fn start(s: &State, look: Look) -> El {
                         .color(ink_faint()),
                 )
                 .children(s.topics.iter().enumerate().map(|(i, topic)| {
-                    let open = option()
+                    option()
                         .key(format!("topic-{i}"))
                         .label(format!("{}. {}", topic.name, topic.resume))
                         .child(text(&*topic.name).font(LABEL).color(ink()))
@@ -444,26 +445,48 @@ fn start(s: &State, look: Look) -> El {
                                 let (topic, minutes) = (name.clone(), s.minutes);
                                 s.ask(Ask::Open { topic, minutes });
                             }
-                        }));
-                    let stored = s.materials.contains(&topic.name);
-                    col().w_full().gap(2.0).child(open).children(
-                        stored.then(|| {
-                            row().child(forget_material(&topic.name, format!("forget-{i}")))
-                        }),
-                    )
+                        }))
                 })),
         );
     }
     if s.reviews > 0 {
         page = page.child(row().child(review(s.reviews)));
     }
-    page
+    page.children(stored_materials(s))
 }
 
-/// Deletes the stored text of a topic; the button also says that there is one.
-fn forget_material(topic: &str, key: String) -> El {
+/// Every stored text, so none is kept without the learner seeing it.
+fn stored_materials(s: &State) -> Option<El> {
+    (!s.materials.is_empty()).then(|| {
+        col()
+            .w_full()
+            .gap(4.0)
+            .pt(12.0)
+            .child(
+                text("Materiais seus guardados neste computador")
+                    .font(SMALL)
+                    .color(ink_faint())
+                    .w_full()
+                    .wrap(),
+            )
+            .children(s.materials.iter().enumerate().map(|(i, topic)| {
+                let label = format!("Apagar o de {topic}");
+                row().child(forget_material(s, topic, &label, format!("forget-{i}")))
+            }))
+    })
+}
+
+/// Deletes the stored text of a topic. Off during a wait, which would drop the
+/// request.
+fn forget_material(s: &State, topic: &str, label: &str, key: String) -> El {
     let name = topic.to_owned();
-    quiet("Apagar o material guardado")
+    let button = quiet(label);
+    let button = if s.busy() {
+        button.color(ink_faint()).disabled(true)
+    } else {
+        button
+    };
+    button
         .key(key)
         .label(format!("Apagar o material guardado de {topic}"))
         .on_press(press_and_wait(move |s| {
@@ -485,7 +508,12 @@ fn own_material(s: &State) -> El {
                     .w_full()
                     .wrap(),
             )
-            .child(row().child(forget_material(s.topic.text.trim(), "forget-typed".into())))
+            .child(row().child(forget_material(
+                s,
+                s.topic.text.trim(),
+                "Apagar o material guardado",
+                "forget-typed".into(),
+            )))
     });
     col()
         .w_full()
@@ -510,7 +538,7 @@ fn material_field(s: &State) -> El {
         .label("Seu material")
         .return_inserts_newline(true)
         .on_edit(|s: &mut State| &mut s.material)
-        .on_input_change(|s: &mut State, _: &mut Tx| s.material_changed())
+        .on_input_change(|s: &mut State, _: &mut Tx| s.edited_material())
         .on_submit(|s: &mut State, _: &mut Tx| {
             s.pressed(true);
             s.start();

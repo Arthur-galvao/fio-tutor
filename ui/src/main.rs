@@ -948,6 +948,40 @@ mod tests {
     }
 
     #[test]
+    fn every_stored_material_can_be_deleted_but_not_during_a_wait() {
+        let mut rt = topic_page();
+        let home = |engine| {
+            Reply::Home(Home {
+                engine,
+                topics: Vec::new(),
+                // More than the recent topics on the list.
+                materials: ["A", "B", "C", "D"].map(String::from).into(),
+                reviews: 1,
+            })
+        };
+        rt.state.receive(home(Engine::Missing));
+        settle(&mut rt);
+        assert!(rt.find("next").is_some());
+        assert!(rt.find("forget-3").is_some(), "without Antigravity too");
+        rt.state.receive(home(Engine::Ready));
+        settle(&mut rt);
+        let off = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forget-3"))
+                .expect("on screen")
+                .disabled
+        };
+        assert!(!off(&rt));
+        let (x, y) = rt.find("review").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.state.busy());
+        assert!(off(&rt));
+    }
+
+    #[test]
     fn a_stored_material_is_shown_and_can_be_deleted() {
         let (mut rt, dir, _) = live("lesson");
         press(&mut rt, "topic");

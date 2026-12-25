@@ -332,8 +332,14 @@ impl State {
         true
     }
 
+    /// The learner typed or pasted: a file still on its way must not replace that.
+    pub fn edited_material(&mut self) {
+        self.reading = None;
+        self.material_changed();
+    }
+
     /// The text in the field is another one.
-    pub fn material_changed(&mut self) {
+    fn material_changed(&mut self) {
         self.material_note = None;
         // A character takes at least one byte, so a short text needs no count.
         self.material_cut = (self.material.text.len() > MATERIAL_LIMIT)
@@ -574,4 +580,22 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.twinkle.bump();
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_wins_over_a_file_still_being_read() {
+        let mut s = State::new();
+        s.material_open = true;
+        let (done, reading) = channel();
+        s.reading = Some(reading);
+        s.material = TextEdit::new("Meu texto.");
+        s.edited_material();
+        assert!(done.send(Ok("O arquivo.".into())).is_err());
+        assert!(!s.receive_file());
+        assert_eq!(s.material.text, "Meu texto.");
+    }
 }
