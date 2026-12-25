@@ -1,5 +1,7 @@
 # C — Tutores de IA para TDAH e/ou altas habilidades (superdotação)
 
+> **Adendo (24/12/2026):** esta pesquisa começou olhando para adultos com TDAH e altas habilidades, e por isso o texto fala tanto desse público. O Fio é para qualquer pessoa adulta e qualquer assunto. Os resultados citados valem para quem participou de cada estudo; usar as mesmas ideias com todo mundo é uma aposta nossa, ainda não medida.
+
 **Data-âncora:** 2026-12-23 · **Profundidade:** Fathom Full · **Escopo:** eficácia de tutores LLM; produtos e open source; suporte a português, TDAH e altas habilidades; decisão adotar / adaptar / construir sobre Gemini com plano Google AI pago.
 
 > **Resposta curta (decisão primeiro):** **ADAPTAR** — usar **Gemini Guided Learning + Gemini Notebook** (nativos, PT-BR, R$0 dentro do plano Google AI) como base e acrescentar **uma Skill do Gemini em PT-BR** (sucessora dos Gems, removidos em 17/12/2026), com guardrails socráticos, apoio de função executiva e fechamento obrigatório sem IA; é um **pick condicional**: a eficácia do desenho de interação é **[V]** em populações gerais, mas **[U]** para TDAH, altas habilidades, 2e e para essa Skill específica.

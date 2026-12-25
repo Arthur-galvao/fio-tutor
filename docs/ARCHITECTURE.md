@@ -1,6 +1,6 @@
 # Architecture (2026-12-23)
 
-Goal: a learning companion for any subject, designed for ADHD / gifted / 2e adults (18+).
+Goal: a learning companion for any subject, designed for any adult (18+).
 A person who knows nothing about AI installs it, signs in with Google, and learns.
 
 - Targets: Windows 10+ x64 and Linux x64 (main). Phone: a separate Gemini Skill, no shared state (Gems were removed on 2026-12-17).

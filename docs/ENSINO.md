@@ -1,5 +1,7 @@
 # Regras de ensino (2026-12-23)
 
+> **Adendo (24/12/2026):** esta pesquisa começou olhando para adultos com TDAH e altas habilidades, e por isso o texto fala tanto desse público. O Fio é para qualquer pessoa adulta e qualquer assunto. Os resultados citados valem para quem participou de cada estudo; usar as mesmas ideias com todo mundo é uma aposta nossa, ainda não medida.
+
 Fonte: `pesquisa/A`, `B`, `C`. **Conferido** = resumo original lido por mim no PubMed. **Relatado** = veio do relatorio, ainda nao conferido.
 
 | Regra do tutor | Base | Estado |

@@ -1,5 +1,7 @@
 # B — AH/SD e dupla excepcionalidade (2e): cognição, neurociência e ensino com benefício medido
 
+> **Adendo (24/12/2026):** esta pesquisa começou olhando para adultos com TDAH e altas habilidades, e por isso o texto fala tanto desse público. O Fio é para qualquer pessoa adulta e qualquer assunto. Os resultados citados valem para quem participou de cada estudo; usar as mesmas ideias com todo mundo é uma aposta nossa, ainda não medida.
+
 **Data-âncora:** 2026-12-23  
 **Uso:** subsídio de pesquisa para o desenho de um tutor de IA (Gemini) para adolescentes e adultos com altas habilidades/superdotação (AH/SD) e dupla excepcionalidade (2e), no Brasil, em português.  
 **Método:** funil Fathom (Full), com card de decisão, primer, busca em canais independentes, consulta enumerada em índices, verificação em artefato primário (resumo/texto completo/documento oficial) e rótulos `[V]` verificado no primário, `[E]` estimativa/secundário, `[U]` não verificado/não confirmado. Todas as datas são de publicação; a verificação foi feita em 2026-12-23.

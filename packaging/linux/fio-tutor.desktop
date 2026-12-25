@@ -7,5 +7,5 @@ Exec=fio-tutor
 Icon=fio-tutor
 Terminal=false
 Categories=Education;
-Keywords=estudo;aprender;tutor;TDAH;
+Keywords=estudo;aprender;tutor;
 StartupWMClass=fio-tutor
