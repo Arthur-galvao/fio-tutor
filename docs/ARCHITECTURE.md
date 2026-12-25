@@ -26,6 +26,10 @@ A person who knows nothing about AI installs it, signs in with Google, and learn
 - The tutor needs no computer tools: every ACP permission request is denied, the cwd is an empty app folder,
   never pass --dangerously-skip-permissions.
 - The app, not the model, owns memory: progress, mastery and review dates are in local SQLite.
+- Own material (`core/src/material.rs`): cleaned, cut at a paragraph to 40,000 characters, and sent as one JSON
+  string in a `material` event, with `material_rules.md`, in the first prompt of each conversation. It is data:
+  the string cannot be closed from inside, and permissions stay denied whatever it says. One text per topic in the
+  `materials` table, created on open without a schema version bump so 0.1.2 can still open the database.
 - Adapt from observed performance, never from a diagnosis label. No telemetry.
 - Teaching rules: `docs/ENSINO.md`.
 - Development uses the mock agent only; `ui` tests build it from `core/`. No real sign-in or lesson has been run yet.

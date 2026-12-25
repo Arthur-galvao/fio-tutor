@@ -25,6 +25,7 @@ Em outras distribuições, baixe o **`fio-tutor-linux-x86_64.tar.gz`**, extraia 
 ## Como funciona
 
 - Você diz o que quer aprender e quanto tempo tem.
+- **Usar meu material** (opcional): cole um texto ou abra um `.txt`/`.md` e a aula é feita em cima dele (até 40 mil caracteres; PDF ainda não).
 - O Fio explica um pedaço, pergunta e responde ao que você escreveu.
 - Quando ajuda, a explicação vem com um desenho ou gráfico que você pode mexer.
 - **Travou?** Ele dá uma pista em vez da resposta. **Já sabe?** Ele pula para algo mais difícil.
@@ -42,7 +43,7 @@ O Fio não pergunta diagnóstico: ele se adapta ao que você acerta e à ajuda q
 
 ## Privacidade
 
-Seu histórico fica no seu computador. Durante a aula, o assunto, suas respostas e o ponto onde você parou vão para o Google, pelo Antigravity, e usam a cota da sua conta. O Fio não lê nem guarda as credenciais do Google e não é um produto do Google.
+Seu histórico fica no seu computador. Durante a aula, o assunto, suas respostas e o ponto onde você parou vão para o Google, pelo Antigravity, e usam a cota da sua conta. Um texto seu vai junto e fica guardado no computador para as próximas aulas do mesmo assunto. O Fio não lê nem guarda as credenciais do Google e não é um produto do Google.
 
 ## Para desenvolver
 
