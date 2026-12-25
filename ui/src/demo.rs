@@ -289,6 +289,8 @@ impl Demo {
             Ask::Home => home(Engine::Ready),
             Ask::Install => home(Engine::SignedOut),
             Ask::SignIn => home(Engine::Ready),
+            // The example is scripted: it has no use for the learner's text.
+            Ask::StartWith { topic, minutes, .. } => self.reply(Ask::Start { topic, minutes }),
             // The guitar is the topic already known here, so it opens on its sky.
             Ask::Open { topic, .. } if is_guitar(&topic) => Reply::Sky(Self::guitar_sky()),
             Ask::Start { topic, .. } | Ask::Open { topic, .. } => {

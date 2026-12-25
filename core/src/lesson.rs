@@ -1,5 +1,6 @@
 //! What a screen can ask for, and what it gets back.
 
+use crate::material::Material;
 use crate::sky::{Mission, Sky};
 use crate::visual::Visual;
 
@@ -54,6 +55,12 @@ pub enum Ask {
     Start {
         topic: String,
         minutes: u8,
+    },
+    /// A new lesson on the learner's own text.
+    StartWith {
+        topic: String,
+        minutes: u8,
+        material: Material,
     },
     /// Go back to a topic: its sky when it has ideas, a lesson when it is new.
     Open {

@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::acp::{AcpClient, AcpConfig, AcpError, Interrupt, PromptEvent, StopReason};
 use crate::agy;
 use crate::lesson::{Ask, Engine, Home, Kind, Reply, Step, Topic, Trouble};
+use crate::material::Material;
 use crate::protocol::extract_json;
 use crate::schedule::{Rating, days_between, next_review};
 use crate::sky::{Mission, Sky};
@@ -276,6 +277,8 @@ pub struct Tutor<A> {
     link: Option<Link>,
     lesson: Option<Lesson>,
     review: Option<Review>,
+    /// The study text of the lesson being run, told to each new conversation.
+    material: Option<Material>,
     brake: Brake,
 }
 
@@ -290,6 +293,7 @@ impl<A: Agent> Tutor<A> {
             link: None,
             lesson: None,
             review: None,
+            material: None,
             brake: Brake::default(),
         }
     }
@@ -326,6 +330,14 @@ impl<A: Agent> Tutor<A> {
             }
             Ask::SignIn => self.sign_in(),
             Ask::Start { topic, minutes } => self.start(topic, minutes),
+            Ask::StartWith {
+                topic,
+                minutes,
+                material,
+            } => {
+                let known = self.note_of(&topic)?;
+                self.begin(topic, minutes, known, Plan::Open, Some(material))
+            }
             Ask::Open { topic, minutes } => match self.sky(&topic, None, false)? {
                 Some(sky) => {
                     self.lesson = None;
@@ -341,7 +353,7 @@ impl<A: Agent> Tutor<A> {
             } => self.mission(topic, minutes, mission),
             Ask::Resume(index) => {
                 let topic = self.topics.get(index).cloned().ok_or(Fail::OutOfPlace)?;
-                self.begin(topic.name, 15, Some(topic.resume), Plan::Open)
+                self.begin(topic.name, 15, Some(topic.resume), Plan::Open, None)
             }
             Ask::Review => self.start_review(None),
             Ask::Stop => self.stop(),
@@ -486,7 +498,8 @@ impl<A: Agent> Tutor<A> {
                 })
                 .to_string()
             });
-            text = [Some(RULES.to_owned()), place, Some(text)]
+            let material = self.material.as_ref().map(Material::prompt);
+            text = [Some(RULES.to_owned()), material, place, Some(text)]
                 .into_iter()
                 .flatten()
                 .collect::<Vec<_>>()
@@ -532,7 +545,7 @@ impl<A: Agent> Tutor<A> {
 
     fn start(&mut self, topic: String, minutes: u8) -> Result<Reply, Fail> {
         let known = self.note_of(&topic)?;
-        self.begin(topic, minutes, known, Plan::Open)
+        self.begin(topic, minutes, known, Plan::Open, None)
     }
 
     /// The sky of a topic that has at least one idea.
@@ -564,11 +577,11 @@ impl<A: Agent> Tutor<A> {
                     concept: sky.next,
                     lit: sky.stars.into_iter().map(|star| star.name).collect(),
                 };
-                self.begin(topic, minutes, known, plan)
+                self.begin(topic, minutes, known, plan, None)
             }
             Mission::Challenge => {
                 let ideas = sky.challenge().into_iter().map(str::to_owned).collect();
-                self.begin(topic, minutes, None, Plan::Challenge(ideas))
+                self.begin(topic, minutes, None, Plan::Challenge(ideas), None)
             }
         }
     }
@@ -579,6 +592,7 @@ impl<A: Agent> Tutor<A> {
         minutes: u8,
         known: Option<String>,
         plan: Plan,
+        given: Option<Material>,
     ) -> Result<Reply, Fail> {
         self.review = None;
         self.lesson = None;
@@ -586,6 +600,14 @@ impl<A: Agent> Tutor<A> {
             // A new subject starts in a clean conversation.
             self.link = None;
         }
+        // A topic keeps the text it was last studied with.
+        self.material = match &given {
+            Some(material) => Some(material.clone()),
+            None => self
+                .store
+                .material(&topic)?
+                .and_then(|text| Material::new(&text)),
+        };
         let mut event = json!({
             "event": "start",
             "topic": topic,
@@ -612,6 +634,9 @@ impl<A: Agent> Tutor<A> {
         })?;
         let now = (self.clock)();
         let topic_id = self.store.ensure_topic(&topic, now)?;
+        if let Some(material) = &given {
+            self.store.set_material(topic_id, material.text())?;
+        }
         let session_id = self.store.start_topic_session(topic_id, now)?;
         self.lesson = Some(Lesson {
             challenge,
