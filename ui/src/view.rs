@@ -251,6 +251,10 @@ fn try_demo() -> El {
         .on_press(press(State::try_demo))
 }
 
+fn cancel() -> El {
+    quiet("Cancelar").key("give-up").on_press(press_give_up)
+}
+
 /// Trouble says what happened and keeps the way forward one press away.
 fn stumble(s: &State, trouble: &Trouble) -> El {
     col()
@@ -274,11 +278,13 @@ fn stumble(s: &State, trouble: &Trouble) -> El {
                     .key("retry")
                     .on_press(press_and_wait(State::retry)),
                 )
-                .child(
+                .child(if s.waiting_for_sign_in() {
+                    cancel()
+                } else {
                     quiet("Voltar ao início")
                         .key("leave")
-                        .on_press(press(State::leave)),
-                ),
+                        .on_press(press(State::leave))
+                }),
         )
 }
 
@@ -305,7 +311,7 @@ fn connect(s: &State, engine: Engine) -> El {
         _ => action,
     };
     let aside = if s.waiting_for_sign_in() {
-        Some(quiet("Cancelar").key("give-up").on_press(press_give_up))
+        Some(cancel())
     } else if s.busy() || s.is_demo() {
         None
     } else if s.reviews > 0 {
@@ -549,7 +555,7 @@ fn help(look: Look, review: bool, challenge: bool) -> El {
     let item = |label: &str, key: &'static str, ask: Ask| {
         quiet(label)
             .key(key)
-            .tab_index(2)
+            .tab_index(3)
             .on_press(press(move |s| s.ask(ask.clone())))
     };
     let first = [
@@ -560,7 +566,7 @@ fn help(look: Look, review: bool, challenge: bool) -> El {
         item("Quero ir mais fundo", "deeper", Ask::Deeper),
         quiet("Parar por hoje")
             .key("stop")
-            .tab_index(2)
+            .tab_index(3)
             .on_press(press(State::stop)),
     ];
     let bar = if review {

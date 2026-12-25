@@ -156,7 +156,7 @@ mod tests {
     use std::time::Instant;
     use tutor_core::acp::AcpConfig;
     use tutor_core::agy::AgyError;
-    use tutor_core::lesson::Kind;
+    use tutor_core::lesson::{Home, Kind};
     use tutor_core::store::Store;
     use tutor_core::tutor::{Agent, Tutor, system_clock};
 
@@ -246,8 +246,7 @@ mod tests {
         assert_eq!(focused(&rt).as_deref(), Some("continue"));
         enter(&mut rt);
         assert_eq!(kind(&rt), Some(Kind::End));
-        let end = focused(&rt).unwrap();
-        assert!(end == "leave" || end == "light-next", "{end}");
+        assert_eq!(focused(&rt).as_deref(), Some("leave"));
     }
 
     #[test]
@@ -276,13 +275,79 @@ mod tests {
         let (mut rt, dir, _) = live("auth_stall");
         assert_eq!(focused(&rt).as_deref(), Some("next"));
         enter(&mut rt);
-        assert_eq!(focused(&rt).as_deref(), Some("give-up"));
+        // An Enter too many does not cancel the sign-in it just opened.
         enter(&mut rt);
+        assert!(rt.state.waiting_for_sign_in());
+        press(&mut rt, "give-up");
         wait(&mut rt);
         settle(&mut rt);
         assert_eq!(focused(&rt).as_deref(), Some("next"));
         rt.state.close().expect("the worker runs").join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_retried_sign_in_can_be_cancelled() {
+        let (mut rt, dir, _) = live("auth_stall");
+        enter(&mut rt);
+        rt.state.receive(Reply::Trouble(Trouble {
+            title: "Demorou".into(),
+            body: "Tente de novo.".into(),
+        }));
+        settle(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("retry"));
+        enter(&mut rt);
+        assert!(rt.state.waiting_for_sign_in());
+        press(&mut rt, "give-up");
+        wait(&mut rt);
+        settle(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+        rt.state.close().expect("the worker runs").join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_sign_in_gives_the_button_its_focus_back() {
+        let mut rt = app();
+        rt.state.engine = Engine::SignedOut;
+        settle(&mut rt);
+        rt.state.ask(Ask::SignIn);
+        tab(&mut rt);
+        assert_ne!(focused(&rt).as_deref(), Some("next"));
+        rt.state.receive(Reply::Home(Home {
+            engine: Engine::SignedOut,
+            topics: Vec::new(),
+            reviews: 0,
+        }));
+        settle(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+    }
+
+    #[test]
+    fn the_end_of_a_sky_session_does_not_focus_a_new_lesson() {
+        let mut rt = app();
+        rt.state.engine = Engine::Ready;
+        rt.state.now(Ask::Resume(1));
+        rt.state.now(Ask::Stop);
+        settle(&mut rt);
+        assert!(rt.find("light-next").is_some());
+        assert_eq!(focused(&rt).as_deref(), Some("leave"));
+    }
+
+    #[test]
+    fn choices_come_before_the_visual_on_a_narrow_window() {
+        let mut rt = sized(440.0, 900.0);
+        rt.state.engine = Engine::Ready;
+        rt.state.now(Ask::Resume(0));
+        let visual = rt.state.step.as_ref().unwrap().visual.clone();
+        rt.state.now(Ask::Continue);
+        rt.state.step.as_mut().unwrap().visual = visual;
+        rt.state.values = vec![10.0];
+        settle(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("title"));
+        assert!(rt.find("control-0").is_some());
+        tab(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("choice-0"));
     }
 
     #[test]
@@ -550,7 +615,11 @@ mod tests {
 
     /// The window, the worker thread and an agent process together.
     fn live(scenario: &'static str) -> (Runtime<State>, PathBuf, Arc<AtomicUsize>) {
-        let dir = std::env::temp_dir().join(format!("fio-{scenario}-{}", std::process::id()));
+        // Tests run side by side, so each one gets its own folder.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let number = NEXT.fetch_add(1, Ordering::SeqCst);
+        let dir =
+            std::env::temp_dir().join(format!("fio-{scenario}-{}-{number}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (program, folder) = (scripted_agent(), dir.clone());

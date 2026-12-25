@@ -291,7 +291,9 @@ impl State {
                 self.sky = None;
                 self.trouble = None;
                 if !moved {
-                    // The same screen with fresh lists: nothing to announce.
+                    // The same screen with fresh lists: nothing to announce,
+                    // but a press that led back here gets its control again.
+                    self.refocus |= pending.is_some_and(|p| p.ask != Ask::Home);
                     return;
                 }
             }
@@ -331,12 +333,7 @@ impl State {
     /// started, so focus is put somewhere a repeated Enter does nothing.
     pub fn waits(&self, tx: &mut Tx) {
         if self.busy() {
-            let key = if self.waiting_for_sign_in() {
-                "give-up"
-            } else {
-                "title"
-            };
-            tx.focus(key, self.keys);
+            tx.focus("title", self.keys);
         }
     }
 
@@ -358,11 +355,9 @@ impl State {
                 if self.step.is_none() {
                     let last = sky.missions().len().saturating_sub(1);
                     return format!("mission-{}", self.mission.min(last));
-                } else if sky.next.is_some() {
-                    "light-next"
-                } else {
-                    "leave"
                 }
+                // Not on "light-next": one Enter too many would start a lesson.
+                "leave"
             }
             (_, Some(step), _) => match step.kind {
                 Kind::Question if step.choices.is_empty() => "answer",
