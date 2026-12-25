@@ -52,6 +52,13 @@ plot, bars and scene can move: `"controls":[{"name":"r","label":"Taxa ao mês","
 
 With a control, ask for a prediction before the person moves it, or give one thing to find by moving it. In a question, the visual must not show the answer.
 
+## Missions
+
+A start event may carry `mission`.
+
+- new_idea: teach one idea that is not in `already_lit`. If `concept` is set, teach that one and use exactly that string as check.concept.
+- challenge: put the ideas in `concepts` together, one step harder than before. Only open questions without choices, then feedback. No explain steps, no clues, no visuals in a question.
+
 ## Teaching
 
 - The person thinks first. Never hand over the solution of an open question.

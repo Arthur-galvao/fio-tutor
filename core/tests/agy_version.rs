@@ -5,6 +5,27 @@ use std::time::{Duration, Instant};
 
 use tutor_core::agy::{AgyError, VERSION_OUTPUT_LIMIT, agy_version, agy_version_with_timeout};
 
+/// Windows runs a plain copy.
+#[cfg(not(unix))]
+fn prepare(source: &Path, destination: &Path) {
+    std::fs::copy(source, destination).expect("copy mock agy");
+}
+
+/// On Unix a child forked by a parallel test would inherit this process's write
+/// handle on the copy, and running it then fails with "Text file busy". So
+/// another process does the writing. A link would not do: the mock picks its
+/// behaviour from `current_exe`, which resolves symlinks, and a hard link cannot
+/// cross filesystems.
+#[cfg(unix)]
+fn prepare(source: &Path, destination: &Path) {
+    let status = std::process::Command::new("cp")
+        .arg(source)
+        .arg(destination)
+        .status()
+        .expect("run cp");
+    assert!(status.success(), "copy mock agy");
+}
+
 fn copy_mock(dir: &Path, stem: &str) -> PathBuf {
     let source = PathBuf::from(env!("CARGO_BIN_EXE_mock-agy"));
     let file_name = if cfg!(windows) {
@@ -13,7 +34,7 @@ fn copy_mock(dir: &Path, stem: &str) -> PathBuf {
         stem.to_string()
     };
     let destination = dir.join(file_name);
-    std::fs::copy(&source, &destination).expect("copy mock agy");
+    prepare(&source, &destination);
     destination
 }
 

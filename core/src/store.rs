@@ -119,6 +119,16 @@ impl AssessmentKind {
     }
 }
 
+/// A concept of a topic and whether it was ever answered without help.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConceptLight {
+    pub id: i64,
+    pub name: String,
+    pub due_at: Option<i64>,
+    /// The first attempt that was right with no hints.
+    pub lit_by: Option<i64>,
+}
+
 /// One answer recorded against an item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewAttempt {
@@ -405,6 +415,38 @@ impl Store {
         Ok(rows)
     }
 
+    /// One item for each due concept, soonest first, filtered to a topic
+    /// before the limit applies.
+    pub fn due_concepts(
+        &self,
+        now: i64,
+        topic_id: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<DueItem>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT i.id, i.concept_id, i.question, i.expected_answer, i.kind, c.due_at
+             FROM concepts c
+             JOIN items i ON i.id = (SELECT MIN(id) FROM items WHERE concept_id = c.id)
+             WHERE c.due_at IS NOT NULL AND c.due_at <= ?1
+                   AND (?2 IS NULL OR c.topic_id = ?2)
+             ORDER BY c.due_at, i.id
+             LIMIT ?3",
+        )?;
+        let rows = stmt
+            .query_map(params![now, topic_id, limit as i64], |row| {
+                Ok(DueItem {
+                    item_id: row.get(0)?,
+                    concept_id: row.get(1)?,
+                    question: row.get(2)?,
+                    expected_answer: row.get(3)?,
+                    kind: row.get(4)?,
+                    due_at: row.get(5)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// Every table as one JSON document: `{ "schemaVersion": 1, "topics": [...], ... }`.
     pub fn export_json(&self) -> Result<Value, StoreError> {
         let mut doc = Map::new();
@@ -477,6 +519,50 @@ impl Store {
             params![topic_id, name],
             |row| row.get(0),
         )?)
+    }
+
+    /// The topic with this name, if there is one.
+    pub fn topic_id(&self, name: &str) -> Result<Option<i64>, StoreError> {
+        Ok(self
+            .conn
+            .query_row("SELECT id FROM topics WHERE name = ?1", [name], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Every concept of a topic, with the answer that lit it. Only a right
+    /// answer with no hints, given in a lesson, counts. Reviews are rated by
+    /// the learner after seeing the expected answer and are saved without a
+    /// session, so they cannot light a star for the first time.
+    pub fn concept_lights(&self, topic_id: i64) -> Result<Vec<ConceptLight>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.name, c.due_at,
+                 (SELECT MIN(a.id) FROM attempts a JOIN items i ON i.id = a.item_id
+                  WHERE i.concept_id = c.id AND a.correct = 1 AND a.hints_used = 0
+                        AND a.session_id IS NOT NULL)
+             FROM concepts c WHERE c.topic_id = ?1 ORDER BY c.id",
+        )?;
+        let rows = stmt
+            .query_map([topic_id], |row| {
+                Ok(ConceptLight {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    due_at: row.get(2)?,
+                    lit_by: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// The id of the newest attempt, 0 before the first one.
+    pub fn last_attempt_id(&self) -> Result<i64, StoreError> {
+        Ok(self
+            .conn
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM attempts", [], |row| {
+                row.get(0)
+            })?)
     }
 
     /// Start a session about one topic.

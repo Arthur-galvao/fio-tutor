@@ -19,14 +19,20 @@ const WAKE: WakeKey = WakeKey::new(0x6669_6f01);
 const PULSE: f32 = 1.5;
 /// How quickly the flow gathers and loses speed, per second.
 const EASE: f64 = 1.3;
+/// How long the threads keep their speed on a closing screen. Slowing down
+/// takes about three and a half seconds more.
+const LINGER: f64 = 2.5;
 
 pub struct Backdrop {
     pub paused: bool,
     /// Set by the view from the system preference.
     pub reduced: Cell<bool>,
     pub focused: bool,
+    /// The sky is on screen: the threads step back so the stars read.
+    pub calm: bool,
     speed: f64,
     last: Option<f64>,
+    closing_since: Option<f64>,
     phase: Live<f32>,
     dim: Live<f32>,
     /// 0 to 1 while the glint crosses; 1 is off.
@@ -41,8 +47,10 @@ impl Default for Backdrop {
             reduced: Cell::new(false),
             // Focus events only report changes, so a new window starts focused.
             focused: true,
+            calm: false,
             speed: 0.0,
             last: None,
+            closing_since: None,
             phase: Live::new(4.0),
             dim: Live::new(0.0),
             glint: Live::new(1.0),
@@ -54,6 +62,16 @@ impl Default for Backdrop {
 impl Backdrop {
     fn still(&self) -> bool {
         self.paused || self.reduced.get() || !self.focused
+    }
+
+    /// Whether a closing screen that has been up since `closing` became true
+    /// should still flow.
+    pub fn linger(&mut self, closing: bool, now: f64) -> bool {
+        if !closing {
+            self.closing_since = None;
+            return false;
+        }
+        now - *self.closing_since.get_or_insert(now) < LINGER
     }
 
     /// Sends one glint along the threads.
@@ -72,7 +90,11 @@ impl Backdrop {
 
     /// Advances to `now`. Returns whether another step is needed.
     fn step(&mut self, now: f64, flowing: bool, reading: bool) -> bool {
-        let dim = if reading { 1.0 } else { 0.0 };
+        let dim = match (self.calm, reading) {
+            (true, _) => 2.0,
+            (false, true) => 1.0,
+            (false, false) => 0.0,
+        };
         if self.still() {
             (self.speed, self.last) = (0.0, None);
             self.glint.set(1.0);
@@ -100,13 +122,20 @@ impl Backdrop {
         true
     }
 
-    /// Call from the app's `poll`.
-    pub fn tick(&mut self, now: f64, flowing: bool, reading: bool, tx: &mut Tx) {
-        if tx.window_visible() && self.step(now, flowing, reading) {
+    /// Seconds of movement so far; it stands still whenever the threads do.
+    pub fn clock(&self) -> Live<f32> {
+        self.phase.clone()
+    }
+
+    /// Call from the app's `poll`. Returns whether anything moved.
+    pub fn tick(&mut self, now: f64, flowing: bool, reading: bool, tx: &mut Tx) -> bool {
+        let moving = tx.window_visible() && self.step(now, flowing, reading);
+        if moving {
             tx.wake_after_key(WAKE, Duration::from_secs_f64(STEP));
         } else {
             tx.cancel_wake(WAKE);
         }
+        moving
     }
 
     pub fn layer(&self) -> El {
@@ -142,7 +171,9 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let size = u_rune.size;
     // Values arrive packed: phase, dim, glint, pointer.x | pointer.y.
     let t = u_rune.params[0].x;
-    let dim = u_rune.params[0].y;
+    // 0 entry screens, 1 reading, 2 the sky.
+    let dim = min(u_rune.params[0].y, 1.0);
+    let calm = clamp(u_rune.params[0].y - 1.0, 0.0, 1.0);
     let p = in.uv * size / size.y;
     let px = 1.0 / size.y;
     let glint_at = u_rune.params[0].z;
@@ -171,18 +202,20 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
         let d = q.y - mid;
         // Soft light around the bundle: this is what the glass picks up.
         let halo = exp(-(d * d) / (2.0 * (spread + 0.045) * (spread + 0.045)));
-        c += hues[b] * halo * (0.17 + 0.10 * near + 0.16 * crossing);
+        c += hues[b] * halo * (0.17 + 0.10 * near + 0.16 * crossing) * mix(1.0, 0.65, calm);
         if (abs(d) < spread * 1.3 + 0.02) {
             for (var i = 0; i < 9; i++) {
                 let f = f32(i) / 8.0 * 2.0 - 1.0;
-                let y = mid + spread * f * sign(twist + 0.0001) + 0.006 * sin(p.x * 9.0 + f * 5.0 + t * 0.4);
+                // A soft turn: a hard sign() left a vertical seam where the strands cross.
+                let turn = 2.0 * smoothstep(-0.08, 0.08, twist) - 1.0;
+                let y = mid + spread * f * turn + 0.006 * sin(p.x * 9.0 + f * 5.0 + t * 0.4);
                 let line = 1.0 - smoothstep(0.35 * px, 1.7 * px, abs(q.y - y));
                 let glint = 0.45 + 0.55 * sin(p.x * 3.2 + f * 2.6 - t * 0.55 + k * 2.0);
-                c += mix(hues[b], vec3<f32>(1.0, 0.95, 0.88), 0.25) * line * (max(glint, 0.08) * 0.52 + 0.25 * near + 0.75 * crossing);
+                c += mix(hues[b], vec3<f32>(1.0, 0.95, 0.88), 0.25) * line * mix(1.0, 0.15, calm) * (max(glint, 0.08) * 0.52 + 0.25 * near + 0.75 * crossing);
             }
         }
     }
-    c *= mix(1.0, 0.74, dim);
+    c *= mix(1.0, 0.74, dim * (1.0 - calm));
     // Calm behind the header words.
     c *= mix(0.38, 1.0, smoothstep(0.05, 0.17, in.uv.y));
     // Under one step of noise: no banding in the dark gradients.

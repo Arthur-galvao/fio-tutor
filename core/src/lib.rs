@@ -7,6 +7,7 @@
 //! - [`acp`]: client for the Agent Client Protocol (v1) speaking to `agy acp`.
 //! - [`agy`]: locating the Antigravity CLI and its install commands.
 //! - [`store`]: local SQLite memory (topics, concepts, items, attempts, sessions, assessments).
+//! - [`sky`]: the constellation of one topic, from what the store holds.
 //! - [`schedule`]: pure spaced-repetition and backlog planning with injected time.
 //! - [`protocol`]: extracting one JSON object from a model reply.
 
@@ -15,6 +16,7 @@ pub mod agy;
 pub mod lesson;
 pub mod protocol;
 pub mod schedule;
+pub mod sky;
 pub mod store;
 pub mod tutor;
 pub mod visual;

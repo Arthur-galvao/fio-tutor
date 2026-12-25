@@ -5,14 +5,17 @@ mod backdrop;
 mod demo;
 mod engine;
 mod look;
+mod sky;
 mod state;
 mod view;
 mod visual;
 
+use demo::Demo;
 use rune::{App, AppSpec, ColorScheme, Waker};
 use state::State;
 use std::time::Duration;
 use tutor_core::lesson::{Ask, Engine, Reply, Trouble};
+use tutor_core::sky::{Sky, Star};
 
 fn ready(s: &mut State) {
     s.now(Ask::Home);
@@ -29,6 +32,24 @@ fn at(s: &mut State, ask: Ask) {
     ready(s);
     s.now(Ask::Resume(0));
     s.now(ask);
+}
+
+/// The example sky, changed to show one of its other shapes.
+fn sky(s: &mut State, change: impl FnOnce(&mut Sky)) {
+    ready(s);
+    let mut sky = Demo::guitar_sky();
+    change(&mut sky);
+    s.receive(Reply::Sky(sky));
+}
+
+/// The end of the example lesson over a changed sky.
+fn closing(s: &mut State, change: impl FnOnce(&mut Sky)) {
+    ready(s);
+    s.now(Ask::Resume(1));
+    s.now(Ask::Stop);
+    if let Some(sky) = s.step.as_mut().and_then(|step| step.sky.as_mut()) {
+        change(sky);
+    }
 }
 
 /// The feedback for one answer in one of the example lessons.
@@ -56,6 +77,31 @@ fn main() {
             ("answer", |s| at(s, Ask::Stuck)),
             ("feedback", |s| at(s, Ask::Answer("R$ 120".into()))),
             ("end", |s| at(s, Ask::Stop)),
+            ("sky", |s| sky(s, |_| {})),
+            ("sky-one", |s| {
+                sky(s, |sky| {
+                    sky.stars.truncate(1);
+                    sky.due.clear();
+                })
+            }),
+            ("sky-many", |s| {
+                sky(s, |sky| {
+                    sky.stars = (1..=34)
+                        .map(|i| Star {
+                            name: format!("Passagem entre acordes com pestana número {i}"),
+                            due: i % 9 == 0,
+                            fresh: false,
+                        })
+                        .collect();
+                })
+            }),
+            ("sky-end", |s| closing(s, |_| {})),
+            ("sky-end-none", |s| {
+                closing(s, |sky| {
+                    sky.stars.clear();
+                    sky.due.clear();
+                })
+            }),
             ("bars", |s| after(s, 0, Ask::Known, "R$ 242")),
             ("cycle", |s| {
                 ready(s);
@@ -450,5 +496,67 @@ mod tests {
         s.ask(Ask::Stop);
         assert!(s.busy());
         assert!(s.step.is_none());
+    }
+
+    #[test]
+    fn a_known_topic_opens_its_sky_and_its_missions_start_from_there() {
+        let mut rt = app();
+        press(&mut rt, "next");
+        press(&mut rt, "next");
+        press(&mut rt, "topic-1");
+        assert_eq!(rt.state.sky.as_ref().unwrap().stars.len(), 7);
+        assert!(rt.find("star-0").is_some() && rt.find("next-star").is_some());
+        press(&mut rt, "mission-2");
+        assert_eq!(rt.state.mission, 2);
+        press(&mut rt, "begin");
+        let step = rt.state.step.as_ref().unwrap();
+        assert!(step.challenge && step.choices.is_empty());
+        assert!(rt.find("stuck").is_none(), "no clues in a challenge");
+        press(&mut rt, "stop");
+        assert!(rt.state.step.as_ref().unwrap().sky.is_some());
+        press(&mut rt, "light-next");
+        assert_eq!(kind(&rt), Some(Kind::Explain));
+        press(&mut rt, "stop");
+        press(&mut rt, "leave");
+        assert!(rt.state.sky.is_none() && rt.state.step.is_none());
+    }
+
+    #[test]
+    fn the_end_of_a_session_comes_to_rest() {
+        let mut rt = app();
+        press(&mut rt, "next");
+        press(&mut rt, "next");
+        press(&mut rt, "topic-1");
+        press(&mut rt, "begin");
+        press(&mut rt, "stop");
+        assert!(rt.state.step.as_ref().unwrap().sky.is_some());
+        let clock = rt.state.backdrop.clock();
+        let before = clock.get();
+        settle(&mut rt);
+        assert!(clock.get() > before, "still gliding at first");
+        for _ in 0..4 {
+            settle(&mut rt);
+        }
+        let rest = clock.get();
+        settle(&mut rt);
+        assert_eq!(clock.get(), rest);
+    }
+
+    #[test]
+    fn the_sky_leads_back_to_the_start() {
+        let mut rt = sized(420.0, 480.0);
+        rt.state.ask(Ask::Home);
+        settle(&mut rt);
+        rt.state.ask(Ask::Open {
+            topic: "Violão".into(),
+            minutes: 5,
+        });
+        settle(&mut rt);
+        let name = rt.elements().into_iter();
+        let mut named = name.filter(|e| e.key.as_deref() == Some("star-1"));
+        let said = named.next().unwrap().accessible_name.unwrap_or_default();
+        assert!(said.contains("Postura da mão, vale revisar"), "{said}");
+        press(&mut rt, "home");
+        assert!(rt.state.sky.is_none());
     }
 }
