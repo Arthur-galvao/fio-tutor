@@ -1,6 +1,6 @@
 # Fio
 
-Um auxiliar de estudo calmo, para qualquer assunto, pensado para adultos com TDAH e altas habilidades. Um passo por vez, com o Gemini por trás.
+Um auxiliar de estudo calmo, para qualquer pessoa adulta e qualquer assunto. Um passo por vez, com o Gemini por trás.
 
 ![Tela de uma explicação no Fio](docs/telas/explain.png)
 

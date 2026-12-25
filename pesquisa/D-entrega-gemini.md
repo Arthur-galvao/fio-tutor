@@ -1,5 +1,7 @@
 # D — Rotas de entrega do tutor (Google AI) para brasileiro leigo
 
+> **Adendo (24/12/2026):** esta pesquisa começou olhando para adultos com TDAH e altas habilidades, e por isso o texto fala tanto desse público. O Fio é para qualquer pessoa adulta e qualquer assunto. Os resultados citados valem para quem participou de cada estudo; usar as mesmas ideias com todo mundo é uma aposta nossa, ainda não medida.
+
 **Data-âncora:** 2026-12-23 (America/Sao_Paulo). **Profundidade:** Fathom Full.
 **Escopo:** decidir quais rotas de entrega são tecnicamente possíveis E permitidas pelos termos do Google hoje, para um brasileiro sem conhecimento de IA usar um tutor de aprendizagem com a própria conta Google (gratuita, AI Plus, AI Pro ou AI Ultra).
 **Regra de evidência:** `[V]` = verificado no artefato primário oficial (com URL e data); `[E]` = estimativa, resumo secundário ou autorrelato; `[U]` = não verificado. Fontes oficiais do Google decidem; fóruns apenas nominam.
