@@ -30,7 +30,9 @@ const NOTE: TextStyle = TextStyle::new(13.0, 450.0).lh(LINE);
 const BESIDE: usize = 17;
 /// Where a lone star, or the first idea still to light, sits.
 const LONE: [f32; 2] = [310.0, 336.0];
-const LONE_END: [f32; 2] = [490.0, 236.0];
+const LONE_END: [f32; 2] = [490.0, 148.0];
+/// The page centres the drawing, so a sky with no lit star sits higher in it.
+const EMPTY_END: [f32; 2] = [490.0, 60.0];
 const ROW: f32 = 62.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,7 +236,12 @@ pub fn wide(sky: &Sky, end: bool) -> Layout {
         nodes.push(node);
     }
     if sky.stars.len() <= 1 {
-        centre(&mut nodes, if end { LONE_END } else { LONE });
+        let at = match (end, sky.stars.is_empty()) {
+            (false, _) => LONE,
+            (true, false) => LONE_END,
+            (true, true) => EMPTY_END,
+        };
+        centre(&mut nodes, at);
     }
     if end {
         unname_the_oldest(&mut nodes);
