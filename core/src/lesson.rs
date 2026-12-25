@@ -1,5 +1,6 @@
 //! What a screen can ask for, and what it gets back.
 
+use crate::sky::{Mission, Sky};
 use crate::visual::Visual;
 
 /// Whether the tutor can reach the learner's own Antigravity.
@@ -32,6 +33,10 @@ pub struct Step {
     pub at: usize,
     /// A review runs without the AI, so the lesson cannot be bent.
     pub review: bool,
+    /// A challenge gives no help, so none is offered.
+    pub challenge: bool,
+    /// The topic's sky, on the screen that ends a session.
+    pub sky: Option<Sky>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +54,17 @@ pub enum Ask {
     Start {
         topic: String,
         minutes: u8,
+    },
+    /// Go back to a topic: its sky when it has ideas, a lesson when it is new.
+    Open {
+        topic: String,
+        minutes: u8,
+    },
+    /// One of the things to do from a sky.
+    Mission {
+        topic: String,
+        minutes: u8,
+        mission: Mission,
     },
     /// Index into [`Home::topics`].
     Resume(usize),
@@ -81,5 +97,6 @@ pub struct Trouble {
 pub enum Reply {
     Home(Home),
     Step(Step),
+    Sky(Sky),
     Trouble(Trouble),
 }

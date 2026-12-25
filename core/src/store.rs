@@ -119,6 +119,16 @@ impl AssessmentKind {
     }
 }
 
+/// A concept of a topic and whether it was ever answered without help.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConceptLight {
+    pub id: i64,
+    pub name: String,
+    pub due_at: Option<i64>,
+    /// The first attempt that was right with no hints.
+    pub lit_by: Option<i64>,
+}
+
 /// One answer recorded against an item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewAttempt {
@@ -477,6 +487,49 @@ impl Store {
             params![topic_id, name],
             |row| row.get(0),
         )?)
+    }
+
+    /// The topic with this name, if there is one.
+    pub fn topic_id(&self, name: &str) -> Result<Option<i64>, StoreError> {
+        Ok(self
+            .conn
+            .query_row("SELECT id FROM topics WHERE name = ?1", [name], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Every concept of a topic, with the answer that lit it. Only a right
+    /// answer with no hints counts; `confidence >= 3` leaves out a review the
+    /// learner only half remembered.
+    pub fn concept_lights(&self, topic_id: i64) -> Result<Vec<ConceptLight>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.name, c.due_at,
+                 (SELECT MIN(a.id) FROM attempts a JOIN items i ON i.id = a.item_id
+                  WHERE i.concept_id = c.id AND a.correct = 1 AND a.hints_used = 0
+                        AND a.confidence >= 3)
+             FROM concepts c WHERE c.topic_id = ?1 ORDER BY c.id",
+        )?;
+        let rows = stmt
+            .query_map([topic_id], |row| {
+                Ok(ConceptLight {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    due_at: row.get(2)?,
+                    lit_by: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// The id of the newest attempt, 0 before the first one.
+    pub fn last_attempt_id(&self) -> Result<i64, StoreError> {
+        Ok(self
+            .conn
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM attempts", [], |row| {
+                row.get(0)
+            })?)
     }
 
     /// Start a session about one topic.

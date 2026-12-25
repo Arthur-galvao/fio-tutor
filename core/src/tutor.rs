@@ -17,6 +17,7 @@ use crate::agy;
 use crate::lesson::{Ask, Engine, Home, Kind, Reply, Step, Topic, Trouble};
 use crate::protocol::extract_json;
 use crate::schedule::{Rating, days_between, next_review};
+use crate::sky::{Mission, Sky};
 use crate::store::{DueItem, NewAttempt, Store, StoreError};
 use crate::visual::{self, Visual};
 
@@ -106,7 +107,23 @@ struct Pending {
     saved: bool,
 }
 
+/// How a lesson was asked for.
+enum Plan {
+    Open,
+    NewIdea {
+        concept: Option<String>,
+        lit: Vec<String>,
+    },
+    Challenge(Vec<String>),
+}
+
 struct Lesson {
+    /// Free questions only, and no help.
+    challenge: bool,
+    /// The newest attempt before this session.
+    since: i64,
+    /// An answer was recorded in this session.
+    practiced: bool,
     topic: String,
     topic_id: i64,
     session_id: i64,
@@ -121,6 +138,9 @@ struct Lesson {
 }
 
 struct Review {
+    /// Set when the review was started from a topic's sky.
+    topic: Option<(i64, String)>,
+    since: i64,
     queue: Vec<DueItem>,
     at: usize,
     /// What the learner wrote, once the expected answer is on screen.
@@ -273,20 +293,25 @@ impl<A: Agent> Tutor<A> {
                 self.home()
             }
             Ask::SignIn => self.sign_in(),
-            Ask::Start { topic, minutes } => {
-                let known = self
-                    .store
-                    .recent_topics(usize::MAX >> 1)?
-                    .into_iter()
-                    .find(|(name, _)| *name == topic)
-                    .map(|(_, note)| note);
-                self.begin(topic, minutes, known)
-            }
+            Ask::Start { topic, minutes } => self.start(topic, minutes),
+            Ask::Open { topic, minutes } => match self.sky(&topic, None, false)? {
+                Some(sky) => {
+                    self.lesson = None;
+                    self.review = None;
+                    Ok(Reply::Sky(sky))
+                }
+                None => self.start(topic, minutes),
+            },
+            Ask::Mission {
+                topic,
+                minutes,
+                mission,
+            } => self.mission(topic, minutes, mission),
             Ask::Resume(index) => {
                 let topic = self.topics.get(index).cloned().ok_or(Fail::OutOfPlace)?;
-                self.begin(topic.name, 15, Some(topic.resume))
+                self.begin(topic.name, 15, Some(topic.resume), Plan::Open)
             }
-            Ask::Review => self.start_review(),
+            Ask::Review => self.start_review(None),
             Ask::Stop => self.stop(),
             ask if self.review.is_some() => self.review_step(ask),
             ask => self.lesson_step(ask),
@@ -319,7 +344,7 @@ impl<A: Agent> Tutor<A> {
                 }
             };
         }
-        let reviews = self.due()?.len();
+        let reviews = self.due(None)?.len();
         Ok(Reply::Home(Home {
             engine: self.engine,
             topics: self.topics.clone(),
@@ -425,6 +450,7 @@ impl<A: Agent> Tutor<A> {
                     "path": lesson.step.path,
                     "at": lesson.step.at,
                     "open_question": lesson.pending.as_ref().map(|p| &p.check.question),
+                    "mission": lesson.challenge.then_some("challenge"),
                 })
                 .to_string()
             });
@@ -462,20 +488,93 @@ impl<A: Agent> Tutor<A> {
 
     // ---- lesson ----
 
-    fn begin(&mut self, topic: String, minutes: u8, known: Option<String>) -> Result<Reply, Fail> {
+    /// Where the learner stopped in this topic, if they were ever in it.
+    fn note_of(&self, topic: &str) -> Result<Option<String>, Fail> {
+        Ok(self
+            .store
+            .recent_topics(usize::MAX >> 1)?
+            .into_iter()
+            .find(|(name, _)| name == topic)
+            .map(|(_, note)| note))
+    }
+
+    fn start(&mut self, topic: String, minutes: u8) -> Result<Reply, Fail> {
+        let known = self.note_of(&topic)?;
+        self.begin(topic, minutes, known, Plan::Open)
+    }
+
+    /// The sky of a topic that has at least one idea.
+    fn sky(&self, topic: &str, since: Option<i64>, practiced: bool) -> Result<Option<Sky>, Fail> {
+        let Some(id) = self.store.topic_id(topic)? else {
+            return Ok(None);
+        };
+        let concepts = self.store.concept_lights(id)?;
+        if concepts.is_empty() && since.is_none() {
+            return Ok(None);
+        }
+        let now = (self.clock)();
+        Ok(Some(Sky::read(topic, &concepts, now, since, practiced)))
+    }
+
+    fn mission(&mut self, topic: String, minutes: u8, mission: Mission) -> Result<Reply, Fail> {
+        let sky = self.sky(&topic, None, false)?.ok_or(Fail::OutOfPlace)?;
+        if !sky.missions().contains(&mission) {
+            return Err(Fail::OutOfPlace);
+        }
+        match mission {
+            Mission::Review => {
+                let id = self.store.topic_id(&topic)?.ok_or(Fail::OutOfPlace)?;
+                self.start_review(Some((id, topic)))
+            }
+            Mission::NewIdea => {
+                let known = self.note_of(&topic)?;
+                let plan = Plan::NewIdea {
+                    concept: sky.next,
+                    lit: sky.stars.into_iter().map(|star| star.name).collect(),
+                };
+                self.begin(topic, minutes, known, plan)
+            }
+            Mission::Challenge => {
+                let ideas = sky.challenge().into_iter().map(str::to_owned).collect();
+                self.begin(topic, minutes, None, Plan::Challenge(ideas))
+            }
+        }
+    }
+
+    fn begin(
+        &mut self,
+        topic: String,
+        minutes: u8,
+        known: Option<String>,
+        plan: Plan,
+    ) -> Result<Reply, Fail> {
         self.review = None;
         self.lesson = None;
         if self.link.as_ref().is_some_and(|link| !link.fresh) {
             // A new subject starts in a clean conversation.
             self.link = None;
         }
-        let event = json!({
+        let mut event = json!({
             "event": "start",
             "topic": topic,
             "minutes": minutes,
             "where_they_stopped": known.filter(|note| !note.is_empty()),
         });
+        let challenge = matches!(plan, Plan::Challenge(_));
+        match plan {
+            Plan::Open => {}
+            Plan::NewIdea { concept, lit } => {
+                event["mission"] = json!("new_idea");
+                event["concept"] = json!(concept);
+                event["already_lit"] = json!(lit);
+            }
+            Plan::Challenge(ideas) => {
+                event["mission"] = json!("challenge");
+                event["concepts"] = json!(ideas);
+            }
+        }
         let turn = self.turn(&event, |turn| match turn.kind.as_str() {
+            _ if challenge => unaided(turn, true),
             "explain" | "question" => Ok(()),
             _ => Err("Start with kind explain or question.".into()),
         })?;
@@ -483,6 +582,9 @@ impl<A: Agent> Tutor<A> {
         let topic_id = self.store.ensure_topic(&topic, now)?;
         let session_id = self.store.start_topic_session(topic_id, now)?;
         self.lesson = Some(Lesson {
+            challenge,
+            since: self.store.last_attempt_id()?,
+            practiced: false,
             topic,
             topic_id,
             session_id,
@@ -499,6 +601,10 @@ impl<A: Agent> Tutor<A> {
     fn lesson_step(&mut self, ask: Ask) -> Result<Reply, Fail> {
         let lesson = self.lesson.as_mut().ok_or(Fail::OutOfPlace)?;
         let checked = lesson.checked;
+        let challenge = lesson.challenge;
+        if challenge && matches!(ask, Ask::Stuck | Ask::Known) {
+            return Err(Fail::OutOfPlace);
+        }
         let event = match ask {
             Ask::Answer(answer) => return self.answer(answer),
             Ask::Continue => json!({"event": "continue"}),
@@ -517,6 +623,8 @@ impl<A: Agent> Tutor<A> {
             kind if must_ask && kind != "question" => {
                 Err("Reply with one harder question that confirms they know it.".into())
             }
+            "end" => Ok(()),
+            _ if challenge => unaided(turn, false),
             _ => Ok(()),
         })?;
         if let Some(lesson) = &mut self.lesson {
@@ -602,13 +710,19 @@ impl<A: Agent> Tutor<A> {
         };
         record(&self.store, concept, &attempt)?;
         pending.saved = true;
+        lesson.practiced = true;
         Ok(())
     }
 
     /// Put an accepted turn on screen and keep the place on disk.
     fn show(&mut self, turn: Turn) -> Result<Reply, Fail> {
         let lesson = self.lesson.as_mut().ok_or(Fail::OutOfPlace)?;
-        let step = turn.step();
+        let mut step = turn.step();
+        step.challenge = lesson.challenge;
+        // A drawing next to a challenge question could give it away.
+        if lesson.challenge && step.kind == Kind::Question {
+            step.visual = None;
+        }
         lesson.next = if turn.next.trim().is_empty() {
             step.title.clone()
         } else {
@@ -634,19 +748,33 @@ impl<A: Agent> Tutor<A> {
             // again, so a failure here must not hide this step.
             let _ = self.store.note_session(lesson.session_id, &lesson.next);
         }
+        if step.kind == Kind::End {
+            step.sky = self.ended();
+        }
         Ok(Reply::Step(step))
+    }
+
+    /// The sky to close the running lesson with. Stopping must always work, so a
+    /// database problem only costs the picture.
+    fn ended(&self) -> Option<Sky> {
+        let lesson = self.lesson.as_ref()?;
+        self.sky(&lesson.topic, Some(lesson.since), lesson.practiced)
+            .ok()
+            .flatten()
     }
 
     /// Stopping needs no agent: it always works, at once.
     fn stop(&mut self) -> Result<Reply, Fail> {
         if let Some(review) = self.review.take() {
-            return Ok(review_end(review.at, review.queue.len()));
+            return Ok(self.close_review(&review, review.at));
         }
         let lesson = self.lesson.as_ref().ok_or(Fail::OutOfPlace)?;
         let now = (self.clock)();
         self.store
             .end_session(lesson.session_id, now, &lesson.next)?;
         Ok(Reply::Step(Step {
+            sky: self.ended(),
+            challenge: lesson.challenge,
             kind: Kind::End,
             title: "Seu lugar está guardado".into(),
             body: vec![format!("Quando voltar, começamos por: {}", lesson.next)],
@@ -660,19 +788,31 @@ impl<A: Agent> Tutor<A> {
 
     // ---- review, entirely on this computer ----
 
-    /// One question per concept, soonest due first, up to the cap.
-    fn due(&self) -> Result<Vec<DueItem>, Fail> {
+    /// One question per concept, soonest due first, up to the cap. With a topic,
+    /// only that topic's concepts.
+    fn due(&self, topic: Option<i64>) -> Result<Vec<DueItem>, Fail> {
         let mut seen = HashSet::new();
         let mut due = self.store.due_items((self.clock)(), usize::MAX >> 1)?;
         due.retain(|item| seen.insert(item.concept_id));
+        if let Some(topic) = topic {
+            let inside: HashSet<i64> = self
+                .store
+                .concept_lights(topic)?
+                .into_iter()
+                .map(|concept| concept.id)
+                .collect();
+            due.retain(|item| inside.contains(&item.concept_id));
+        }
         due.truncate(REVIEW_CAP);
         Ok(due)
     }
 
-    fn start_review(&mut self) -> Result<Reply, Fail> {
-        let queue = self.due()?;
+    fn start_review(&mut self, topic: Option<(i64, String)>) -> Result<Reply, Fail> {
+        let queue = self.due(topic.as_ref().map(|(id, _)| *id))?;
         self.lesson = None;
         self.review = Some(Review {
+            since: self.store.last_attempt_id()?,
+            topic,
             queue,
             at: 0,
             written: None,
@@ -684,9 +824,8 @@ impl<A: Agent> Tutor<A> {
     fn review_question(&mut self) -> Result<Reply, Fail> {
         let review = self.review.as_mut().ok_or(Fail::OutOfPlace)?;
         let Some(item) = review.queue.get(review.at) else {
-            let total = review.queue.len();
-            self.review = None;
-            return Ok(review_end(total, total));
+            let review = self.review.take().ok_or(Fail::OutOfPlace)?;
+            return Ok(self.close_review(&review, review.queue.len()));
         };
         review.asked = Instant::now();
         Ok(review_step(
@@ -695,6 +834,15 @@ impl<A: Agent> Tutor<A> {
             vec!["Escreva o que lembrar, com as suas palavras.".into()],
             &[],
         ))
+    }
+
+    /// The end of a review, with the topic's sky when it came from one.
+    fn close_review(&self, review: &Review, done: usize) -> Reply {
+        let mut reply = review_end(done, review.queue.len());
+        if let (Reply::Step(step), Some((_, topic))) = (&mut reply, &review.topic) {
+            step.sky = self.sky(topic, Some(review.since), done > 0).ok().flatten();
+        }
+        reply
     }
 
     fn review_step(&mut self, ask: Ask) -> Result<Reply, Fail> {
@@ -782,7 +930,7 @@ impl<A: Agent> Tutor<A> {
         Reply::Home(Home {
             engine: self.engine,
             topics: self.topics.clone(),
-            reviews: self.due().map_or(0, |due| due.len()),
+            reviews: self.due(None).map_or(0, |due| due.len()),
         })
     }
 }
@@ -803,6 +951,8 @@ impl Turn {
             path: self.path.clone(),
             at: self.at,
             review: false,
+            challenge: false,
+            sky: None,
         }
     }
 }
@@ -860,6 +1010,17 @@ fn well_formed(turn: &Turn) -> Result<(), String> {
     }
 }
 
+/// In a challenge the agent asks open questions and explains only in feedback:
+/// no explanation screens and no choices to pick from.
+fn unaided(turn: &Turn, first: bool) -> Result<(), String> {
+    match turn.kind.as_str() {
+        "question" if turn.choices.is_empty() => Ok(()),
+        "question" => Err("This is a challenge: ask without choices.".into()),
+        "feedback" if !first => Ok(()),
+        _ => Err("This is a challenge: no explanations or clues. Ask a question.".into()),
+    }
+}
+
 /// Store an answer together with the next review of its concept.
 fn record(store: &Store, concept: i64, attempt: &NewAttempt) -> Result<(), Fail> {
     let now = attempt.created_at;
@@ -895,6 +1056,8 @@ fn review_step(review: &Review, title: String, body: Vec<String>, choices: &[&st
         path: vec!["Relembrar".into(); review.queue.len()],
         at: review.at,
         review: true,
+        challenge: false,
+        sky: None,
     })
 }
 
@@ -913,6 +1076,8 @@ fn review_end(done: usize, total: usize) -> Reply {
         path: vec!["Relembrar".into(); total.max(1)],
         at: done.min(total.max(1) - 1),
         review: true,
+        challenge: false,
+        sky: None,
     })
 }
 
