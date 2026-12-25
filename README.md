@@ -22,6 +22,10 @@ Feito para o Ubuntu 22.04 ou mais novo, em computadores de 64 bits. Em sistemas 
 
 Em outras distribuições, baixe o **`fio-tutor-linux-x86_64.tar.gz`**, extraia e siga o `LEIA-ME.txt`.
 
+## Usar no app do Gemini (também no celular)
+
+Prefere não instalar nada? Dá para colocar o Fio dentro do app do Gemini, com a sua conta Google. É mais simples: sem a constelação, e a revisão é por um cartão que você guarda. [Veja como](gemini/README.md).
+
 ## Como funciona
 
 - Você diz o que quer aprender e quanto tempo tem.
