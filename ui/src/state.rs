@@ -1,9 +1,10 @@
 //! What the app remembers between frames, and how an answer comes back.
 
-use rune::{TextEdit, Tx, WakeKey, Waker};
+use rune::{LiveRev, TextEdit, Tx, WakeKey, Waker};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use tutor_core::lesson::{Ask, Engine, Home, Reply, Step, Topic, Trouble};
+use tutor_core::sky::Sky;
 use tutor_core::visual::Art;
 
 use crate::backdrop::Backdrop;
@@ -31,6 +32,12 @@ pub struct State {
     pub engine: Engine,
     pub step: Option<Step>,
     pub trouble: Option<Trouble>,
+    /// The sky of one topic, on screen while there is no step.
+    pub sky: Option<Sky>,
+    /// The mission picked on it.
+    pub mission: usize,
+    /// Redraws the stars' light while the backdrop moves.
+    pub twinkle: LiveRev,
     pub topics: Vec<Topic>,
     pub reviews: usize,
     pub topic: TextEdit,
@@ -57,6 +64,9 @@ impl State {
             engine: Engine::Missing,
             step: None,
             trouble: None,
+            sky: None,
+            mission: 0,
+            twinkle: LiveRev::new(),
             topics: Demo::topics(),
             reviews: 0,
             topic: TextEdit::new(""),
@@ -84,6 +94,7 @@ impl State {
         self.waker = Some(waker);
         self.engine = Engine::Checking;
         self.step = None;
+        self.sky = None;
         self.trouble = None;
         self.pending = None;
         self.topics.clear();
@@ -155,8 +166,10 @@ impl State {
     }
 
     pub fn waiting_for_lesson(&self) -> bool {
-        matches!(&self.pending, Some(p) if matches!(p.ask, Ask::Start { .. } | Ask::Resume(_)))
-            && !self.is_demo()
+        matches!(&self.pending, Some(p) if matches!(
+            p.ask,
+            Ask::Start { .. } | Ask::Resume(_) | Ask::Open { .. } | Ask::Mission { .. }
+        )) && !self.is_demo()
     }
 
     /// Sends one request; ignored while another is on its way, so a double press is harmless.
@@ -179,7 +192,7 @@ impl State {
     pub fn start(&mut self) {
         let topic = self.topic.text.trim().to_owned();
         if !topic.is_empty() {
-            self.ask(Ask::Start {
+            self.ask(Ask::Open {
                 topic,
                 minutes: self.minutes,
             });
@@ -209,6 +222,7 @@ impl State {
     /// Back to the first screen.
     pub fn leave(&mut self) {
         self.step = None;
+        self.sky = None;
         self.trouble = None;
         self.topic = TextEdit::new("");
         self.page += 1;
@@ -224,11 +238,15 @@ impl State {
                     topics,
                     reviews,
                 } = home;
-                let moved = self.engine != engine || self.step.is_some() || self.trouble.is_some();
+                let moved = self.engine != engine
+                    || self.step.is_some()
+                    || self.sky.is_some()
+                    || self.trouble.is_some();
                 self.engine = engine;
                 self.topics = topics;
                 self.reviews = reviews;
                 self.step = None;
+                self.sky = None;
                 self.trouble = None;
                 if !moved {
                     // The same screen with fresh lists: nothing to announce.
@@ -241,8 +259,15 @@ impl State {
                 // A sequence opens at its first stage; a map waits for a choice.
                 self.picked = visual.and_then(|v| matches!(v.art, Art::Steps(_)).then_some(0));
                 self.step = Some(step);
+                self.sky = None;
                 self.trouble = None;
                 self.answer = TextEdit::new("");
+            }
+            Reply::Sky(sky) => {
+                self.sky = Some(sky);
+                self.mission = 0;
+                self.step = None;
+                self.trouble = None;
             }
             // What was typed stays, for the next try.
             Reply::Trouble(trouble) => {
@@ -282,8 +307,13 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             }
         }
     }
-    let reading = s.step.is_some();
+    // The sky is looked at, not read: the threads keep drifting behind it.
+    let sky = s.sky.is_some() || s.step.as_ref().is_some_and(|step| step.sky.is_some());
+    let reading = s.step.is_some() && !sky;
     let flowing = !reading || s.busy();
-    s.backdrop.tick(now, flowing, reading, tx);
+    s.backdrop.calm = sky && s.trouble.is_none();
+    if s.backdrop.tick(now, flowing, reading, tx) && sky {
+        s.twinkle.bump();
+    }
     changed
 }

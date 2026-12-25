@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use tutor_core::lesson::{Ask, Engine, Home, Kind, Reply, Step, Topic};
+use tutor_core::sky::{Mission, Sky, Star};
 use tutor_core::visual::{self, Visual};
 
 /// Which example lesson is running.
@@ -232,6 +233,42 @@ fn chord() -> Value {
 }
 
 impl Demo {
+    /// The example sky: seven ideas on the guitar, two of them due.
+    pub fn guitar_sky() -> Sky {
+        let due = ["Postura da mão", "Acorde de Mi"];
+        let stars = [
+            "Nomes das cordas",
+            "Postura da mão",
+            "Acorde de Mi",
+            "Acorde de Lá",
+            "Batida simples",
+            "Acorde de Dó",
+            "Trocar Mi e Lá",
+        ]
+        .map(|name| Star {
+            name: name.into(),
+            due: due.contains(&name),
+            fresh: false,
+        });
+        Sky {
+            topic: "Violão".into(),
+            stars: stars.into(),
+            next: Some("Acorde de Sol".into()),
+            due: owned(&due),
+            practiced: false,
+        }
+    }
+
+    /// The same sky right after the example lesson, its last two ideas new.
+    pub fn after_a_session() -> Sky {
+        let mut sky = Self::guitar_sky();
+        for star in sky.stars.iter_mut().skip(5) {
+            star.fresh = true;
+        }
+        sky.practiced = true;
+        sky
+    }
+
     pub fn topics() -> Vec<Topic> {
         [
             (
@@ -252,7 +289,9 @@ impl Demo {
             Ask::Home => home(Engine::Ready),
             Ask::Install => home(Engine::SignedOut),
             Ask::SignIn => home(Engine::Ready),
-            Ask::Start { topic, .. } => {
+            // The guitar is the topic already known here, so it opens on its sky.
+            Ask::Open { topic, .. } if is_guitar(&topic) => Reply::Sky(Self::guitar_sky()),
+            Ask::Start { topic, .. } | Ask::Open { topic, .. } => {
                 if is_guitar(&topic) {
                     self.explain(Lesson::Guitar, false)
                 } else {
@@ -266,6 +305,23 @@ impl Demo {
                 *self = Self::default();
                 self.question(Question::Review)
             }
+            Ask::Mission { mission, .. } => match mission {
+                Mission::NewIdea => self.explain(Lesson::Guitar, false),
+                Mission::Review | Mission::Challenge => {
+                    *self = Self {
+                        lesson: Lesson::Guitar,
+                        ..Self::default()
+                    };
+                    if mission == Mission::Review {
+                        return self.question(Question::Review);
+                    }
+                    let mut reply = self.question(Question::Deeper);
+                    if let Reply::Step(step) = &mut reply {
+                        step.challenge = true;
+                    }
+                    reply
+                }
+            },
             Ask::Continue => self.advance(),
             Ask::Answer(text) => {
                 // Right after the explanation, an answer belongs to the coming quiz.
@@ -307,6 +363,8 @@ impl Demo {
             path: owned(&path),
             at,
             review: matches!(self.open.or(self.answered), Some(Question::Review)),
+            challenge: false,
+            sky: (kind == Kind::End && self.lesson == Lesson::Guitar).then(Self::after_a_session),
         })
     }
 

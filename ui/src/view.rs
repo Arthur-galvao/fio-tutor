@@ -9,6 +9,7 @@ use crate::look::{
     BODY, LABEL, Look, SMALL, TITLE, field, ink, ink_faint, ink_soft, option, primary, quiet,
     thread,
 };
+use crate::sky;
 use crate::state::State;
 use crate::visual::visual;
 use tutor_core::lesson::{Ask, Engine, Kind, Step, Trouble};
@@ -19,8 +20,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let look = Look::new(cx);
     s.backdrop.reduced.set(cx.system_reduced_motion());
 
+    // The sky of a topic, alone or closing a session, lies open on the backdrop.
+    let sky = match (&s.trouble, &s.step, &s.sky) {
+        (None, Some(step), _) => step.sky.as_ref().map(|sky| (sky, Some(step))),
+        (None, None, sky) => sky.as_ref().map(|sky| (sky, None)),
+        _ => None,
+    };
+    let open = sky.is_some();
     let page = match (&s.trouble, &s.step, s.engine) {
         (Some(trouble), ..) => stumble(s, trouble),
+        _ if let Some((sky, end)) = sky => sky::page(s, sky, end, look, cx.window_width()),
         (_, Some(step), _) => lesson(s, step, look),
         (_, _, Engine::Ready) => start(s, look),
         (_, _, Engine::Checking) => opening(),
@@ -34,18 +43,27 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             Transition::opacity().combined(Transition::offset(0.0, 14.0)),
             Transition::opacity().combined(Transition::blur(3.0)),
         ));
-    let beside = look.wide
+    let beside = !open
+        && look.wide
         && s.trouble.is_none()
         && s.step.as_ref().is_some_and(|step| step.visual.is_some());
-    let sheet = look
-        .glass(col(), 30.0)
-        .key("sheet")
-        .w_full()
-        .max_w(if beside { 960.0 } else { 600.0 })
-        .shrink_by(0.0)
-        .padding(if look.narrow { 24.0 } else { 38.0 })
-        .motion(motion::CALM)
-        .child(page);
+    let sheet = if open {
+        col()
+            .key("open-sky")
+            .w_full()
+            .items_center()
+            .shrink_by(0.0)
+            .child(page.items_center())
+    } else {
+        look.glass(col(), 30.0)
+            .key("sheet")
+            .w_full()
+            .max_w(if beside { 960.0 } else { 600.0 })
+            .shrink_by(0.0)
+            .padding(if look.narrow { 24.0 } else { 38.0 })
+            .motion(motion::CALM)
+            .child(page)
+    };
 
     let mut middle = col()
         .key("middle")
@@ -58,7 +76,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         && step.kind != Kind::End
         && s.trouble.is_none()
     {
-        middle = middle.child(help(look, step.review));
+        middle = middle.child(help(look, step.review, step.challenge));
     }
 
     col()
@@ -85,8 +103,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .w_full()
                         .min_h((cx.window_height() - 88.0).max(0.0))
                         .center()
-                        .px(if look.narrow { 14.0 } else { 28.0 })
-                        .py(if look.short { 8.0 } else { 20.0 })
+                        .px(match (open, look.narrow) {
+                            (true, _) if cx.window_width() >= sky::WIDE_MIN => 0.0,
+                            (_, true) => 14.0,
+                            _ => 28.0,
+                        })
+                        .py(match (open, look.short) {
+                            (true, _) => 0.0,
+                            (false, true) => 8.0,
+                            (false, false) => 20.0,
+                        })
                         .child(middle),
                 ),
         )
@@ -116,6 +142,16 @@ fn top(s: &State) -> El {
         bar
     };
     let bar = bar.child(el().grow(1.0));
+    let bar = if s.sky.is_some() && s.step.is_none() && s.trouble.is_none() {
+        bar.child(
+            quiet("Início")
+                .key("home")
+                .color(ink())
+                .on_press(State::leave),
+        )
+    } else {
+        bar
+    };
     let bar = if s.can_go_live() {
         bar.child(
             quiet("Sair do exemplo")
@@ -348,7 +384,13 @@ fn start(s: &State, look: Look) -> El {
                                 .w_full()
                                 .wrap(),
                         )
-                        .on_press(move |s: &mut State| s.ask(Ask::Resume(i)))
+                        .on_press({
+                            let name = topic.name.clone();
+                            move |s: &mut State| {
+                                let (topic, minutes) = (name.clone(), s.minutes);
+                                s.ask(Ask::Open { topic, minutes });
+                            }
+                        })
                 })),
         );
     }
@@ -455,7 +497,7 @@ fn lesson(s: &State, step: &Step, look: Look) -> El {
 }
 
 /// Ways to bend the lesson, always in the same place.
-fn help(look: Look, review: bool) -> El {
+fn help(look: Look, review: bool, challenge: bool) -> El {
     let item = |label: &str, key: &'static str, ask: Ask| {
         quiet(label)
             .key(key)
@@ -472,6 +514,9 @@ fn help(look: Look, review: bool) -> El {
     let bar = if review {
         let [_, stop] = second;
         row().child(stop)
+    } else if challenge {
+        // A challenge gives no clues, so it offers none.
+        row().gap(2.0).children(second)
     } else if look.narrow {
         col()
             .items_center()
