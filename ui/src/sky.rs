@@ -5,10 +5,10 @@
 //! visits: the idea lit `i`th always takes place `i % 12`.
 
 use rune::{
-    Align, Color, El, Live, LiveRev, Shape, ShapeGradient as Gradient, StrokeStyle, canvas_with,
-    canvas_with_live, col, el, row, text,
+    Align, Color, El, Live, LiveRev, Shape, ShapeGradient as Gradient, StrokeStyle, TextStyle,
+    canvas_with, canvas_with_live, col, el, row, text,
 };
-use tutor_core::lesson::{Ask, Step};
+use tutor_core::lesson::Ask;
 use tutor_core::sky::{Mission, Sky};
 
 use crate::look::{
@@ -24,6 +24,13 @@ const WIDE_HEIGHT: f32 = 686.0;
 const PLACES: usize = 12;
 const LABEL_WIDTH: f32 = 126.0;
 const LINE: f32 = 18.0;
+const NAME: TextStyle = TextStyle::new(13.0, 550.0).lh(LINE);
+const NOTE: TextStyle = TextStyle::new(13.0, 450.0).lh(LINE);
+/// Characters of a name that fit beside a star on one line.
+const BESIDE: usize = 17;
+/// Where a lone star, or the first idea still to light, sits.
+const LONE: [f32; 2] = [310.0, 336.0];
+const LONE_END: [f32; 2] = [490.0, 236.0];
 const ROW: f32 = 62.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,14 +48,14 @@ const SKY: [Place; PLACES] = [
     (98.0, 588.0, Side::Below, 0.0, None, 0.0),
     (150.0, 492.0, Side::Above, 0.0, Some(0), 14.0),
     (262.0, 538.0, Side::Below, 0.0, Some(1), -16.0),
-    (352.0, 424.0, Side::Right, -16.0, Some(2), 14.0),
+    (352.0, 424.0, Side::Right, -40.0, Some(2), 14.0),
     (222.0, 344.0, Side::Left, 0.0, Some(3), 16.0),
     (368.0, 266.0, Side::Right, 12.0, Some(4), -20.0),
-    (478.0, 526.0, Side::Below, 0.0, Some(2), -16.0),
+    (478.0, 526.0, Side::Below, 0.0, Some(3), -16.0),
     (478.0, 174.0, Side::Right, 0.0, Some(5), 12.0),
     (350.0, 170.0, Side::Left, 0.0, Some(7), -14.0),
     (386.0, 602.0, Side::Below, 0.0, Some(3), 14.0),
-    (158.0, 170.0, Side::Left, 0.0, Some(4), -14.0),
+    (158.0, 170.0, Side::Left, 0.0, Some(4), 14.0),
     (182.0, 266.0, Side::Left, 0.0, Some(10), -14.0),
 ];
 
@@ -66,6 +73,8 @@ pub struct Node {
     pub sub: Option<&'static str>,
     pub due: bool,
     pub fresh: bool,
+    /// Whether the name is written beside the star.
+    pub named: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,40 +98,67 @@ pub struct Layout {
     pub hidden: usize,
 }
 
-/// Up to two lines of at most `width` characters, cut with an ellipsis.
-fn lines(name: &str, width: usize) -> Vec<String> {
+/// The name in at most two lines of `width` characters, without cutting words.
+fn wrapped(name: &str, width: usize) -> Option<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
-    let mut line = String::new();
-    let mut cut = false;
     for word in name.split_whitespace() {
         let size = word.chars().count();
-        if !line.is_empty() && line.chars().count() + 1 + size > width {
-            out.push(std::mem::take(&mut line));
+        if size > width {
+            return None;
         }
-        if out.len() == 2 {
-            cut = true;
+        match out.last_mut() {
+            Some(line) if line.chars().count() + 1 + size <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => out.push(word.to_owned()),
+        }
+    }
+    (out.len() <= 2).then_some(out)
+}
+
+/// At most `max` characters, cut in the middle: names often differ only at the
+/// end.
+fn middle(name: &str, max: usize) -> String {
+    let all: Vec<char> = name.chars().collect();
+    if all.len() <= max {
+        return name.to_owned();
+    }
+    let mut tail = String::new();
+    for word in name.split_whitespace().rev() {
+        let size = word.chars().count() + tail.chars().count() + usize::from(!tail.is_empty());
+        if size > (max / 3).max(9).min(max / 2) {
             break;
         }
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        if size > width {
-            line.extend(word.chars().take(width - 1));
-            line.push('…');
+        tail = if tail.is_empty() {
+            word.to_owned()
         } else {
-            line.push_str(word);
-        }
+            format!("{word} {tail}")
+        };
     }
-    if !line.is_empty() {
-        out.push(line);
+    let gap = if tail.is_empty() { "" } else { " " };
+    if tail.is_empty() {
+        tail = all[all.len() - (max / 3).min(5)..].iter().collect();
     }
-    if cut && let Some(last) = out.last_mut() {
-        while last.chars().count() >= width {
-            last.pop();
-        }
-        last.push('…');
+    let room = max.saturating_sub(tail.chars().count() + 1 + gap.len());
+    let mut head: String = all[..room].iter().collect();
+    // One or two letters of a word say nothing.
+    if all[room] != ' '
+        && let Some((words, part)) = head.rsplit_once(' ')
+        && part.chars().count() < 3
+    {
+        head = words.to_owned();
     }
-    out
+    format!("{}…{gap}{tail}", head.trim_end())
+}
+
+/// Up to two lines of at most `width` characters.
+fn lines(name: &str, width: usize) -> Vec<String> {
+    let longest = width * 2 + 1;
+    (6..=longest)
+        .rev()
+        .find_map(|max| wrapped(&middle(name, max), width))
+        .unwrap_or_else(|| vec![middle(name, width)])
 }
 
 /// What one idea says, before it has a place.
@@ -153,6 +189,7 @@ fn node(sky: &Sky, star: Option<usize>, end: bool, chars: usize) -> Node {
         sub,
         due,
         fresh,
+        named: true,
     }
 }
 
@@ -181,7 +218,7 @@ pub fn wide(sky: &Sky, end: bool) -> Layout {
     for star in shown(sky).map(Some).chain([None]) {
         let slot = star.unwrap_or(sky.stars.len()) % PLACES;
         let (x, y, side, drop, ..) = SKY[slot];
-        let mut node = node(sky, star, end, 15);
+        let mut node = node(sky, star, end, BESIDE);
         node.at = place([x, y]);
         node.side = side;
         let [x, y] = node.at;
@@ -196,6 +233,12 @@ pub fn wide(sky: &Sky, end: bool) -> Layout {
         at_place[slot] = Some(nodes.len());
         nodes.push(node);
     }
+    if sky.stars.len() <= 1 {
+        centre(&mut nodes, if end { LONE_END } else { LONE });
+    }
+    if end {
+        unname_the_oldest(&mut nodes);
+    }
     let mut links = Vec::new();
     for (slot, index) in at_place.iter().enumerate() {
         let (Some(to), (.., Some(parent), bow)) = (index, SKY[slot]) else {
@@ -205,18 +248,20 @@ pub fn wide(sky: &Sky, end: bool) -> Layout {
             continue;
         };
         let (from, to) = (&nodes[from], &nodes[*to]);
-        // The only thread into or out of the unlit idea is the dotted one.
-        if from.star.is_none() {
+        // The only thread into or out of the unlit idea is the dotted one,
+        // chosen below.
+        if from.star.is_none() || to.star.is_none() {
             continue;
         }
         links.push(Link {
             a: from.at,
             b: to.at,
             bow,
-            dotted: to.star.is_none(),
+            dotted: false,
             hot: from.fresh || to.fresh,
         });
     }
+    links.extend(to_the_next(&nodes, &links));
     let height = if end {
         nodes
             .iter()
@@ -233,6 +278,105 @@ pub fn wide(sky: &Sky, end: bool) -> Layout {
         links,
         hidden: shown(sky).start,
     }
+}
+
+/// Moves the group so the middle of its stars lands on `at`.
+fn centre(nodes: &mut [Node], at: [f32; 2]) {
+    let middle = |axis: usize| {
+        let all = nodes.iter().map(|n| n.at[axis]);
+        let low = all.clone().fold(f32::MAX, f32::min);
+        (low + all.fold(f32::MIN, f32::max)) / 2.0
+    };
+    let shift = [at[0] - middle(0), at[1] - middle(1)];
+    for node in nodes {
+        node.at = [node.at[0] + shift[0], node.at[1] + shift[1]];
+        node.label[0] += shift[0];
+        node.label[1] += shift[1];
+    }
+}
+
+/// At the end only today's ideas, the next one and the two newest older ones
+/// keep their names.
+fn unname_the_oldest(nodes: &mut [Node]) {
+    let mut older = 0;
+    for node in nodes.iter_mut().rev() {
+        if node.star.is_none() || node.fresh {
+            continue;
+        }
+        older += 1;
+        if older > 2 {
+            let [x, y] = node.at;
+            node.named = false;
+            node.label = [x - 8.0, y - 8.0, 16.0, 16.0];
+        }
+    }
+}
+
+/// Whether two threads cross away from the stars they join.
+fn cross(one: &Link, other: &Link) -> bool {
+    let joined = [one.a, one.b]
+        .iter()
+        .any(|end| *end == other.a || *end == other.b);
+    let turn = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let points = |link: &Link| -> Vec<[f32; 2]> {
+        (0..=24)
+            .map(|i| curve(link, 0.0, i as f32 / 24.0))
+            .collect()
+    };
+    let (one_points, other_points) = (points(one), points(other));
+    !joined
+        && one_points.windows(2).any(|p| {
+            other_points.windows(2).any(|q| {
+                turn(p[0], p[1], q[0]) * turn(p[0], p[1], q[1]) < 0.0
+                    && turn(q[0], q[1], p[0]) * turn(q[0], q[1], p[1]) < 0.0
+            })
+        })
+}
+
+/// How close a thread may pass to a star it does not join.
+const CLEAR: f32 = 16.0;
+
+/// Whether a thread keeps away from other stars, names and threads.
+fn is_clear(link: &Link, nodes: &[Node], links: &[Link]) -> bool {
+    let along = (0..=60).map(|i| curve(link, 0.0, i as f32 / 60.0));
+    let free = along.into_iter().all(|[x, y]| {
+        nodes.iter().all(|node| {
+            let own = node.at == link.a || node.at == link.b;
+            let [left, top, width, height] = node.label;
+            let inside = node.named
+                && x > left + 2.0
+                && x < left + width - 2.0
+                && y > top + 1.0
+                && y < top + height - 1.0;
+            !inside && (own || (x - node.at[0]).hypot(y - node.at[1]) >= CLEAR)
+        })
+    });
+    free && !links.iter().any(|other| cross(link, other))
+}
+
+/// The dotted thread, from the lit star nearest to the next idea that has a
+/// clear way there.
+fn to_the_next(nodes: &[Node], links: &[Link]) -> Option<Link> {
+    let next = nodes.iter().find(|n| n.star.is_none())?;
+    let mut lit: Vec<&Node> = nodes.iter().filter(|n| n.star.is_some()).collect();
+    let away = |n: &Node| (n.at[0] - next.at[0]).hypot(n.at[1] - next.at[1]);
+    lit.sort_by(|a, b| away(a).total_cmp(&away(b)));
+    let ways = |from: &Node| {
+        let (a, b, hot) = (from.at, next.at, from.fresh);
+        [14.0, -14.0, 28.0, -28.0, 0.0, 48.0, -48.0, 72.0, -72.0].map(|bow| Link {
+            a,
+            b,
+            bow,
+            dotted: true,
+            hot,
+        })
+    };
+    lit.iter()
+        .flat_map(|from| ways(from))
+        .find(|link| is_clear(link, nodes, links))
+        .or_else(|| lit.first().map(|from| ways(from)[0]))
 }
 
 /// One column, for windows too narrow to hold the sky and the panel.
@@ -342,7 +486,7 @@ fn behind(layout: &Layout) -> Shape {
             shape = shape.stroke(
                 points(s as f32 / 2.0 - 1.0),
                 if middle { 1.5 } else { 0.9 },
-                tint.alpha(if middle { 0.62 } else { 0.24 } * gain),
+                tint.alpha(if middle { 0.85 } else { 0.40 } * gain),
             );
         }
     }
@@ -359,6 +503,26 @@ fn strength(node: &Node, end: bool) -> (f32, bool) {
     (big, old)
 }
 
+/// A soft round light. A round rectangle is shaded pixel by pixel, where a
+/// filled path would be drawn in visible bands.
+fn glow(shape: Shape, at: [f32; 2], radius: f32, tint: Color, alpha: f32) -> Shape {
+    // Bright at the heart, and still falling at the rim.
+    let stops: [(f32, Color); 17] = std::array::from_fn(|i| {
+        let t = i as f32 / 16.0;
+        let left = 1.0 - t;
+        (
+            t,
+            tint.alpha(alpha * (0.75 * left * left * left + 0.25 * left)),
+        )
+    });
+    let [x, y] = at;
+    shape.rounded_rect_gradient(
+        [x - radius, y - radius, radius * 2.0, radius * 2.0],
+        radius,
+        Gradient::radial(at, radius, stops),
+    )
+}
+
 /// The breathing light around each star and the ring of a due one.
 fn halos(nodes: &[Node], end: bool, t: f32, mut shape: Shape) -> Shape {
     for (i, node) in nodes.iter().enumerate() {
@@ -371,18 +535,7 @@ fn halos(nodes: &[Node], end: bool, t: f32, mut shape: Shape) -> Shape {
             }
             None => (26.0, 0.24),
         };
-        shape = shape.fill_gradient(
-            circle(node.at, radius),
-            Gradient::radial(
-                node.at,
-                radius,
-                [
-                    (0.0, tint.alpha(alpha)),
-                    (0.35, tint.alpha(alpha * 0.28)),
-                    (1.0, tint.alpha(0.0)),
-                ],
-            ),
-        );
+        shape = glow(shape, node.at, radius, tint, alpha);
         if node.due {
             let alpha = 0.8 + 0.2 * (t * 1.6 + i as f32).sin();
             shape = shape.stroke_styled(
@@ -509,11 +662,15 @@ fn constellation(layout: &Layout, end: bool, rev: &LiveRev, clock: Live<f32>) ->
             .role("img")
             .label(said)
             .size(w, h)
-            .children(node.lines.iter().map(|words| {
+            .children(node.lines.iter().filter(|_| node.named).map(|words| {
                 let color = if quiet_name { ink_soft() } else { ink() };
-                line(words, color, LABEL)
+                line(words, color, NAME)
             }))
-            .children(node.sub.map(|sub| line(sub, sub_color, SMALL)));
+            .children(
+                node.sub
+                    .filter(|_| node.named)
+                    .map(|sub| line(sub, sub_color, NOTE)),
+            );
         sky = sky.child(placed(words, x, y, layout));
     }
     sky
@@ -547,18 +704,20 @@ fn list(names: &[&str]) -> String {
 }
 
 fn count_line(lit: usize, hidden: usize) -> String {
-    let mut line = match lit {
-        0 => "Nenhuma ideia acesa ainda. Uma acende quando você acerta sem ajuda.".to_owned(),
-        1 => "1 ideia acesa, acertada sem ajuda.".to_owned(),
-        n => format!("{n} ideias acesas, todas acertadas sem ajuda."),
+    let ideas = match lit {
+        0 => {
+            return "Nenhuma ideia acesa ainda. Uma acende quando você acerta sem ajuda."
+                .to_owned();
+        }
+        1 => "1 ideia acesa".to_owned(),
+        n => format!("{n} ideias acesas"),
     };
-    if hidden > 0 {
-        line.push_str(&format!(
-            " Aqui aparecem as {} mais novas, e mais {hidden}.",
-            lit - hidden
-        ));
+    match (hidden, lit - hidden) {
+        (0, 1) => format!("{ideas}, acertada sem ajuda."),
+        (0, _) => format!("{ideas}, todas acertadas sem ajuda."),
+        (_, 1) => format!("{ideas}. Aqui aparece a mais recente."),
+        (_, shown) => format!("{ideas}. Aqui aparecem as {shown} mais recentes."),
     }
-    line
 }
 
 /// The title and the line under it, once a session ends.
@@ -584,9 +743,9 @@ pub fn ending(sky: &Sky) -> (String, String) {
     };
     let more = match (&sky.next, fresh.is_empty()) {
         (Some(next), false) => format!(" A próxima é {next}."),
-        (Some(next), true) => format!("Ainda dá para acender {next}, quando você quiser."),
-        (None, true) if sky.practiced => "O que você praticou fica guardado.".to_owned(),
-        _ => String::new(),
+        (Some(next), true) => format!("Quando quiser, você pode aprender: {next}."),
+        (None, true) => "Quando quiser, você pode aprender uma ideia nova.".to_owned(),
+        (None, false) => String::new(),
     };
     line.push_str(&more);
     (title, line.trim().to_owned())
@@ -594,11 +753,7 @@ pub fn ending(sky: &Sky) -> (String, String) {
 
 /// A name short enough for a button or a mission.
 fn short(name: &str) -> String {
-    if name.chars().count() <= 26 {
-        return name.to_owned();
-    }
-    let cut: String = name.chars().take(25).collect();
-    format!("{}…", cut.trim_end())
+    middle(name, 26)
 }
 
 /// What a mission is called and what it asks of the learner.
@@ -697,7 +852,7 @@ fn panel(s: &State, sky: &Sky) -> El {
         .gap(9.0)
         .child(
             text("O que você quer fazer hoje?")
-                .font(rune::TextStyle::new(19.0, 600.0).lh(26.0))
+                .font(TextStyle::new(19.0, 600.0).lh(26.0))
                 .color(ink())
                 .w_full()
                 .wrap()
@@ -714,7 +869,7 @@ fn panel(s: &State, sky: &Sky) -> El {
 }
 
 /// What happened today, and the two ways on.
-fn summary(s: &State, sky: &Sky, step: &Step, narrow: bool) -> El {
+fn summary(s: &State, sky: &Sky, narrow: bool) -> El {
     let (title, line) = ending(sky);
     let stop = primary("Parar por hoje", true)
         .key("leave")
@@ -740,24 +895,18 @@ fn summary(s: &State, sky: &Sky, step: &Step, narrow: bool) -> El {
     if !line.is_empty() {
         page = page.child(sentence(&line));
     }
-    // The tutor's own closing words come after the buttons, so the way out
-    // stays on screen without scrolling.
-    let words = step
-        .body
-        .first()
-        .map(|words| text(&**words).font(SMALL).color(ink_soft()).w_full().wrap());
-    page.child(ways.pt(8.0)).children(words)
+    page.child(ways.pt(8.0))
 }
 
 /// The sky of a topic, or with `end` the close of a session.
-pub fn page(s: &State, sky: &Sky, end: Option<&Step>, look: Look, window: f32) -> El {
+pub fn page(s: &State, sky: &Sky, end: bool, look: Look, window: f32) -> El {
     let narrow = window < WIDE_MIN;
     let layout = if narrow {
-        column(sky, end.is_some(), (window - 28.0).min(600.0))
+        column(sky, end, (window - 28.0).min(600.0))
     } else {
-        wide(sky, end.is_some())
+        wide(sky, end)
     };
-    let drawing = constellation(&layout, end.is_some(), &s.twinkle, s.backdrop.clock());
+    let drawing = constellation(&layout, end, &s.twinkle, s.backdrop.clock());
     let title = col()
         .gap(4.0)
         .child(heading(&format!(
@@ -774,29 +923,30 @@ pub fn page(s: &State, sky: &Sky, end: Option<&Step>, look: Look, window: f32) -
     };
     let width = layout.width;
     match (end, narrow) {
-        (None, false) => {
+        (false, false) => {
             let title = placed(title.w(520.0), 40.0, 18.0, &layout);
             let side = sheet(panel(s, sky), "sheet").w(318.0);
             let side = placed(side, 634.0, 112.0, &layout);
             drawing.child(title).child(side)
         }
-        (None, true) => col()
+        // Narrow: what can be done comes first, so it is reached first.
+        (false, true) => col()
             .w(width)
             .gap(16.0)
             .child(title)
-            .child(drawing)
-            .child(sheet(panel(s, sky), "sheet").w_full()),
-        (Some(step), false) => col()
+            .child(sheet(panel(s, sky), "sheet").w_full())
+            .child(drawing),
+        (true, false) => col()
             .w(width)
             .items_center()
             .gap(12.0)
             .child(drawing)
-            .child(sheet(summary(s, sky, step, false), "sheet").w(600.0)),
+            .child(sheet(summary(s, sky, false), "sheet").w(600.0)),
         // Narrow: what happened comes first, so the way out is on screen.
-        (Some(step), true) => col()
+        (true, true) => col()
             .w(width)
             .gap(16.0)
-            .child(sheet(summary(s, sky, step, true), "sheet").w_full())
+            .child(sheet(summary(s, sky, true), "sheet").w_full())
             .child(drawing),
     }
 }
@@ -828,13 +978,16 @@ mod tests {
 
     fn check(layout: &Layout, what: &str) {
         for (i, a) in layout.nodes.iter().enumerate() {
+            if !a.named {
+                continue;
+            }
             let [x, y, w, h] = a.label;
             assert!(
                 x >= 0.0 && y >= 0.0 && x + w <= layout.width && y + h <= layout.height,
                 "{what}: {:?} leaves the sky",
                 a.label
             );
-            for b in &layout.nodes[i + 1..] {
+            for b in layout.nodes[i + 1..].iter().filter(|b| b.named) {
                 assert!(!overlap(a.label, b.label), "{what}: names overlap");
                 assert!(a.at != b.at, "{what}: stars overlap");
             }
@@ -842,14 +995,15 @@ mod tests {
         for link in &layout.links {
             for step in 0..=60 {
                 let [x, y] = curve(link, 0.0, step as f32 / 60.0);
-                for node in &layout.nodes {
+                for node in layout.nodes.iter().filter(|n| n.named) {
                     let [lx, ly, w, h] = node.label;
                     // Only the middle of a name's box holds its letters.
                     let inner = [lx + 4.0, ly + 3.0, w - 8.0, h - 6.0];
                     assert!(
                         !overlap(inner, [x, y, 0.5, 0.5]),
-                        "{what}: a thread crosses {}",
-                        node.name
+                        "{what}: a thread crosses {} at {:?}, {link:?}",
+                        node.name,
+                        node.label
                     );
                 }
             }
@@ -880,13 +1034,62 @@ mod tests {
     }
 
     #[test]
+    fn threads_neither_cross_nor_run_through_a_star() {
+        for lit in 0..=40 {
+            for end in [false, true] {
+                let sky = sky(lit, true);
+                for layout in [wide(&sky, end), column(&sky, end, 392.0)] {
+                    for (i, link) in layout.links.iter().enumerate() {
+                        for other in &layout.links[i + 1..] {
+                            assert!(!cross(link, other), "{lit}, end {end}: {link:?} {other:?}");
+                        }
+                        for node in &layout.nodes {
+                            if node.at == link.a || node.at == link.b {
+                                continue;
+                            }
+                            for step in 0..=60 {
+                                let [x, y] = curve(link, 0.0, step as f32 / 60.0);
+                                let gap = (x - node.at[0]).hypot(y - node.at[1]);
+                                assert!(
+                                    gap >= 12.0,
+                                    "{lit}, end {end}: through {:?} at {:?}, {link:?}",
+                                    node.star,
+                                    node.at
+                                );
+                            }
+                        }
+                    }
+                    let dotted = layout.links.iter().filter(|l| l.dotted).count();
+                    assert_eq!(dotted, usize::from(lit > 0), "{lit}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_newest_names_stay_at_the_end() {
+        let mut seven = sky(7, true);
+        for (i, star) in seven.stars.iter_mut().enumerate() {
+            star.fresh = i >= 5;
+        }
+        let named: Vec<Option<usize>> = wide(&seven, true)
+            .nodes
+            .iter()
+            .filter(|n| n.named)
+            .map(|n| n.star)
+            .collect();
+        assert_eq!(named, [Some(3), Some(4), Some(5), Some(6), None]);
+        assert!(wide(&seven, false).nodes.iter().all(|n| n.named));
+    }
+
+    #[test]
     fn a_star_keeps_its_place_and_many_ideas_are_counted() {
         let at = |lit: usize, star: usize| {
             let layout = wide(&sky(lit, true), false);
             let found = layout.nodes.iter().find(|n| n.star == Some(star));
             found.map(|n| n.at)
         };
-        for lit in 1..30 {
+        for lit in 2..30 {
             assert_eq!(at(lit, lit - 1), at(lit + 5, lit - 1), "{lit}");
         }
         let many = wide(&sky(25, true), false);
@@ -900,10 +1103,14 @@ mod tests {
         assert_eq!(lines("Acorde de Sol", 15), ["Acorde de Sol"]);
         let long = lines("Trocar de Sol para Dó sem parar o ritmo da música", 15);
         assert_eq!(long.len(), 2);
-        assert!(long[1].ends_with('…') && long.iter().all(|l| l.chars().count() <= 15));
+        assert!(long[1].ends_with("música") && long.iter().all(|l| l.chars().count() <= 15));
+        assert_eq!(
+            lines("Leitura de partitura número 23", 15),
+            ["Leitura de", "part… número 23"]
+        );
         assert_eq!(
             lines("Inconstitucionalissimamente", 15),
-            ["Inconstitucion…"]
+            ["Inconstit…mente"]
         );
     }
 
@@ -912,7 +1119,7 @@ mod tests {
         let mut s = sky(0, true);
         s.next = Some("Acorde de Sol".into());
         assert_eq!(ending(&s).0, "Hoje você praticou");
-        assert!(ending(&s).1.contains("quando você quiser"));
+        assert!(ending(&s).1.starts_with("Quando quiser"));
         s.practiced = false;
         assert_eq!(ending(&s).0, "Por hoje é isso");
         s = sky(1, false);
@@ -921,6 +1128,10 @@ mod tests {
         assert_eq!(ending(&s).0, "Hoje você acendeu 2 ideias");
         assert!(ending(&s).1.ends_with("as duas sem ajuda."));
         assert_eq!(count_line(1, 0), "1 ideia acesa, acertada sem ajuda.");
+        assert_eq!(
+            count_line(34, 23),
+            "34 ideias acesas. Aqui aparecem as 11 mais recentes."
+        );
         assert_eq!(inside_a_sentence("Violão"), "violão");
         assert_eq!(inside_a_sentence("SQL"), "SQL");
     }

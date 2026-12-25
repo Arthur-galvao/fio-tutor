@@ -22,8 +22,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
     // The sky of a topic, alone or closing a session, lies open on the backdrop.
     let sky = match (&s.trouble, &s.step, &s.sky) {
-        (None, Some(step), _) => step.sky.as_ref().map(|sky| (sky, Some(step))),
-        (None, None, sky) => sky.as_ref().map(|sky| (sky, None)),
+        (None, Some(step), _) => step.sky.as_ref().map(|sky| (sky, true)),
+        (None, None, sky) => sky.as_ref().map(|sky| (sky, false)),
         _ => None,
     };
     let open = sky.is_some();
