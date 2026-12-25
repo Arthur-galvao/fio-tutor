@@ -825,4 +825,108 @@ mod tests {
         press(&mut rt, "home");
         assert!(rt.state.sky.is_none());
     }
+
+    /// The demo's page where the person says what they want to learn.
+    fn topic_page() -> Runtime<State> {
+        let mut rt = app();
+        press(&mut rt, "next");
+        press(&mut rt, "next");
+        rt
+    }
+
+    #[test]
+    fn own_material_stays_out_of_the_way_until_asked_for() {
+        let mut rt = topic_page();
+        assert!(rt.find("material").is_none());
+        assert!(rt.find("open-file").is_none());
+        assert_eq!(focused(&rt).as_deref(), Some("topic"));
+        press(&mut rt, "use-material");
+        assert_eq!(focused(&rt).as_deref(), Some("material"));
+        assert!(rt.find("open-file").is_some());
+        rt.ime(rune::Ime::Commit("A mitose.".into()));
+        settle(&mut rt);
+        assert_eq!(rt.state.material.text, "A mitose.");
+        // Return is a new line here, not the start of the lesson.
+        enter(&mut rt);
+        assert!(rt.state.step.is_none());
+        press(&mut rt, "drop-material");
+        assert!(rt.find("material").is_none());
+        assert_eq!(rt.state.material.text, "");
+        assert_eq!(focused(&rt).as_deref(), Some("use-material"));
+    }
+
+    #[test]
+    fn the_keyboard_reaches_own_material() {
+        let mut rt = topic_page();
+        for _ in 0..12 {
+            if focused(&rt).as_deref() == Some("use-material") {
+                break;
+            }
+            tab(&mut rt);
+        }
+        assert_eq!(focused(&rt).as_deref(), Some("use-material"));
+        enter(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("material"));
+    }
+
+    #[test]
+    fn a_text_that_does_not_fit_is_said_so() {
+        let mut rt = topic_page();
+        press(&mut rt, "use-material");
+        assert_eq!(rt.state.material_cut(), None);
+        rt.ime(rune::Ime::Commit("palavra ".repeat(6_000)));
+        settle(&mut rt);
+        let notice = rt.state.material_cut().unwrap();
+        assert_eq!(
+            notice,
+            "O texto tem 47.999 caracteres. A aula vai usar só os primeiros 39.999."
+        );
+        let on_screen = rt.elements().into_iter().any(|e| {
+            e.accessible_name
+                .or(e.label)
+                .is_some_and(|said| said.contains("47.999"))
+        });
+        assert!(on_screen);
+    }
+
+    #[test]
+    fn a_text_file_fills_the_field() {
+        let dir = std::env::temp_dir().join(format!("fio-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("notas.md");
+        std::fs::write(&path, b"a\xe7\xe3o\r\nfim").unwrap();
+        let mut rt = topic_page();
+        press(&mut rt, "use-material");
+        press(&mut rt, "open-file");
+        let (_, options) = rt.file_dialog().expect("the system window is asked for");
+        assert_eq!(options.filters[0].1, ["txt", "md"]);
+        rt.state.load_material(&path);
+        assert_eq!(rt.state.material.text, "ação\nfim");
+        assert_eq!(rt.state.material_note, None);
+        rt.state.load_material(&dir.join("sumiu.txt"));
+        assert_eq!(rt.state.material.text, "ação\nfim");
+        assert!(rt.state.material_note.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_lesson_starts_with_the_material() {
+        let (mut rt, dir, _) = live("lesson");
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Juros".into()));
+        settle(&mut rt);
+        press(&mut rt, "use-material");
+        rt.ime(rune::Ime::Commit("Juros sobre juros.".into()));
+        settle(&mut rt);
+        press(&mut rt, "start");
+        wait(&mut rt);
+        assert_eq!(kind(&rt), Some(Kind::Explain));
+        let prompts = std::fs::read_to_string(dir.join("agent/prompts.log")).unwrap();
+        assert!(
+            prompts.contains(r#""text":"Juros sobre juros.""#),
+            "{prompts}"
+        );
+        rt.state.close().expect("the worker runs").join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

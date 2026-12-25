@@ -1,9 +1,11 @@
 //! What the app remembers between frames, and how an answer comes back.
 
 use rune::{LiveRev, TextEdit, Tx, WakeKey, Waker};
+use std::path::Path;
 use std::thread::JoinHandle;
 use std::time::Duration;
 use tutor_core::lesson::{Ask, Engine, Home, Kind, Reply, Step, Topic, Trouble};
+use tutor_core::material::{self, FileError, MATERIAL_LIMIT, Material};
 use tutor_core::sky::Sky;
 use tutor_core::visual::Art;
 
@@ -45,6 +47,11 @@ pub struct State {
     pub reviews: usize,
     pub topic: TextEdit,
     pub answer: TextEdit,
+    /// The learner's own study text, while its field is open.
+    pub material: TextEdit,
+    pub material_open: bool,
+    /// Why the last file gave no text.
+    pub material_note: Option<&'static str>,
     pub minutes: u8,
     /// Where the learner left each control of the visual.
     pub values: Vec<f64>,
@@ -85,6 +92,9 @@ impl State {
             reviews: 0,
             topic: TextEdit::new(""),
             answer: TextEdit::new(""),
+            material: TextEdit::new(""),
+            material_open: false,
+            material_note: None,
             minutes: 5,
             values: Vec::new(),
             picked: None,
@@ -210,7 +220,11 @@ impl State {
     pub fn waiting_for_lesson(&self) -> bool {
         matches!(&self.pending, Some(p) if matches!(
             p.ask,
-            Ask::Start { .. } | Ask::Resume(_) | Ask::Open { .. } | Ask::Mission { .. }
+            Ask::Start { .. }
+                | Ask::StartWith { .. }
+                | Ask::Resume(_)
+                | Ask::Open { .. }
+                | Ask::Mission { .. }
         )) && !self.is_demo()
     }
 
@@ -233,12 +247,56 @@ impl State {
 
     pub fn start(&mut self) {
         let topic = self.topic.text.trim().to_owned();
-        if !topic.is_empty() {
-            self.ask(Ask::Open {
-                topic,
-                minutes: self.minutes,
-            });
+        if topic.is_empty() {
+            return;
         }
+        let minutes = self.minutes;
+        match Material::new(&self.material.text) {
+            Some(material) => self.ask(Ask::StartWith {
+                topic,
+                minutes,
+                material,
+            }),
+            None => self.ask(Ask::Open { topic, minutes }),
+        }
+    }
+
+    /// Takes the learner's text away and closes its field.
+    pub fn drop_material(&mut self) {
+        self.material = TextEdit::new("");
+        self.material_open = false;
+        self.material_note = None;
+    }
+
+    /// Puts the text of a file in the field, if the field is still there.
+    pub fn load_material(&mut self, path: &Path) {
+        if !self.material_open {
+            return;
+        }
+        self.material_note = match material::read_file(path) {
+            Ok(text) => {
+                self.material = TextEdit::new(&text);
+                None
+            }
+            Err(FileError::Unreadable) => Some("Não consegui abrir esse arquivo."),
+            Err(FileError::TooBig) => Some("Esse arquivo é grande demais: o limite é 2 MB."),
+            Err(FileError::NotText) => Some("Não consegui ler esse arquivo como texto."),
+            Err(FileError::Empty) => Some("Esse arquivo está vazio."),
+        };
+    }
+
+    /// What to say when not all of the text fits in a lesson.
+    pub fn material_cut(&self) -> Option<String> {
+        // A character takes at least one byte, so a short text needs no count.
+        if self.material.text.len() <= MATERIAL_LIMIT {
+            return None;
+        }
+        let material = Material::new(&self.material.text).filter(Material::is_cut)?;
+        Some(format!(
+            "O texto tem {} caracteres. A aula vai usar só os primeiros {}.",
+            thousands(material.total()),
+            thousands(material.used()),
+        ))
     }
 
     pub fn send_answer(&mut self) {
@@ -267,6 +325,7 @@ impl State {
         self.sky = None;
         self.trouble = None;
         self.topic = TextEdit::new("");
+        self.drop_material();
         self.page += 1;
         self.ask_instead(Ask::Home);
     }
@@ -380,6 +439,19 @@ impl State {
             self.receive(reply);
         }
     }
+}
+
+/// 40000 as "40.000".
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {

@@ -3,10 +3,12 @@
 use std::cmp::Ordering;
 
 use rune::tok::motion;
-use rune::{Color, Cx, El, ScrollSpec, Transition, Tx, col, el, row, text, text_input};
+use rune::{
+    Color, Cx, El, FileDialogOptions, ScrollSpec, Transition, Tx, col, el, row, text, text_input,
+};
 
 use crate::look::{
-    BODY, LABEL, Look, SMALL, TITLE, field, ink, ink_faint, ink_soft, option, primary, quiet,
+    BODY, LABEL, Look, SMALL, TITLE, area, field, ink, ink_faint, ink_soft, option, primary, quiet,
     thread,
 };
 use crate::sky;
@@ -411,6 +413,7 @@ fn start(s: &State, look: Look) -> El {
         .gap(18.0)
         .child(title("O que você quer aprender?"))
         .child(input)
+        .child(own_material(s))
         .child(controls);
     if !s.topics.is_empty() {
         page = page.child(
@@ -449,6 +452,87 @@ fn start(s: &State, look: Look) -> El {
         page = page.child(row().child(review(s.reviews)));
     }
     page
+}
+
+/// Studying from the learner's own text: one quiet line until it is wanted.
+fn own_material(s: &State) -> El {
+    if !s.material_open {
+        return row().child(quiet("Usar meu material").key("use-material").on_press(
+            |s: &mut State, tx: &mut Tx| {
+                s.pressed(tx.by_keys());
+                s.material_open = true;
+                tx.focus("material", tx.by_keys());
+            },
+        ));
+    }
+    let input = text_input(&s.material, BODY)
+        .placeholder("Cole aqui o texto que você quer estudar", ink_faint())
+        .key("material")
+        .label("Seu material")
+        .return_inserts_newline(true)
+        .on_edit(|s: &mut State| {
+            s.material_note = None;
+            &mut s.material
+        })
+        .on_submit(|s: &mut State, _: &mut Tx| {
+            s.pressed(true);
+            s.start();
+        });
+    let mut block = col()
+        .w_full()
+        .gap(8.0)
+        .child(area(input, s.material.focused));
+    let notes = [
+        s.material_cut(),
+        s.material_note.map(String::from),
+        s.is_demo()
+            .then(|| "A aula de exemplo não usa o seu material.".to_owned()),
+    ];
+    for note in notes.into_iter().flatten() {
+        block = block.child(
+            text(note)
+                .role("status")
+                .font(SMALL)
+                .color(ink())
+                .w_full()
+                .wrap(),
+        );
+    }
+    block
+        .child(
+            text("O texto vai para o Google junto com a aula, pelo Antigravity, usa a cota da sua conta e fica guardado neste computador para as próximas aulas deste assunto.")
+                .font(SMALL)
+                .color(ink_faint())
+                .w_full()
+                .wrap(),
+        )
+        .child(
+            row()
+                .gap(8.0)
+                .child(quiet("Abrir arquivo").key("open-file").on_press(open_file))
+                .child(quiet("Tirar material").key("drop-material").on_press(
+                    |s: &mut State, tx: &mut Tx| {
+                        s.pressed(tx.by_keys());
+                        s.drop_material();
+                        tx.focus("use-material", tx.by_keys());
+                    },
+                )),
+        )
+}
+
+/// The system's own window for picking a text file.
+fn open_file(s: &mut State, tx: &mut Tx) {
+    s.pressed(tx.by_keys());
+    let options = FileDialogOptions {
+        title: "Abrir um texto".into(),
+        ..FileDialogOptions::default()
+    }
+    .filter("Texto", &["txt", "md"]);
+    tx.open_file(options, |s: &mut State, result, _| match result {
+        Ok(Some(path)) => s.load_material(&path),
+        Ok(None) => {}
+        Err(_) => s.material_note = Some("Não consegui abrir a janela de arquivos."),
+    });
 }
 
 /// Reviews need no AI, so this also shows up when there is no connection.
