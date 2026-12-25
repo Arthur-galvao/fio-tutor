@@ -175,7 +175,9 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
         if (abs(d) < spread * 1.3 + 0.02) {
             for (var i = 0; i < 9; i++) {
                 let f = f32(i) / 8.0 * 2.0 - 1.0;
-                let y = mid + spread * f * sign(twist + 0.0001) + 0.006 * sin(p.x * 9.0 + f * 5.0 + t * 0.4);
+                // A soft turn: a hard sign() left a vertical seam where the strands cross.
+                let turn = 2.0 * smoothstep(-0.08, 0.08, twist) - 1.0;
+                let y = mid + spread * f * turn + 0.006 * sin(p.x * 9.0 + f * 5.0 + t * 0.4);
                 let line = 1.0 - smoothstep(0.35 * px, 1.7 * px, abs(q.y - y));
                 let glint = 0.45 + 0.55 * sin(p.x * 3.2 + f * 2.6 - t * 0.55 + k * 2.0);
                 c += mix(hues[b], vec3<f32>(1.0, 0.95, 0.88), 0.25) * line * (max(glint, 0.08) * 0.52 + 0.25 * near + 0.75 * crossing);
