@@ -1,5 +1,7 @@
 # A — TDAH: atenção, memória, motivação e aprendizagem
 
+> **Adendo (24/12/2026):** esta pesquisa começou olhando para adultos com TDAH e altas habilidades, e por isso o texto fala tanto desse público. O Fio é para qualquer pessoa adulta e qualquer assunto. Os resultados citados valem para quem participou de cada estudo; usar as mesmas ideias com todo mundo é uma aposta nossa, ainda não medida.
+
 **Data-âncora:** 2026-12-23. **Corte de evidência:** 2026-12-23. **Versões mais recentes usadas:** NICE NG87 (atualizada em 2026-11-24); metanálises de 2026 para TCC em adultos, intervenções digitais baseadas em jogos, conectividade da DMN e intenções de implementação. Não há versão de software envolvida; as regras abaixo são de design.
 
 **Decisão (uma frase):** para um tutor de IA baseado em Gemini para adolescentes e adultos com TDAH, o núcleo deve ser **recordação ativa até critério + planos “se-então” + automonitoramento + ensino explícito de organização/tempo + reforço imediato de esforço + blocos curtos com pausas e movimento opcionais**, entregue com **baixa vergonha** e **sem streaks punitivos**; a evidência é **[V]** para os quatro primeiros, e **[E]/[U]** (condicional) para duração ideal de blocos, espaçamento, exemplos resolvidos, escolha, interesse, apresentação multimodal e body doubling.
