@@ -363,6 +363,39 @@ mod tests {
     }
 
     #[test]
+    fn a_slow_first_check_says_so_and_offers_the_example() {
+        let opened = Arc::new(AtomicUsize::new(0));
+        let count = opened.clone();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let worker = engine::Worker::with(Arc::new(|| {}), move || -> Option<Tutor<Absent>> {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = held.recv();
+            None
+        });
+        let mut rt = app();
+        rt.state.connect(worker, Arc::new(|| {}));
+        settle(&mut rt);
+        assert!(rt.find("try-demo").is_none());
+        for _ in 0..4 {
+            settle(&mut rt);
+        }
+        assert!(rt.state.slow);
+        assert_eq!(focused(&rt).as_deref(), Some("title"));
+        press(&mut rt, "try-demo");
+        assert!(rt.state.is_demo());
+        press(&mut rt, "leave-demo");
+        assert_eq!(rt.state.engine, Engine::Checking);
+        drop(release);
+        let since = Instant::now();
+        while rt.state.trouble.is_none() && since.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.trouble.is_some());
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn a_newcomer_gets_from_install_to_the_end_of_a_lesson() {
         let mut rt = app();
         press(&mut rt, "next");

@@ -32,7 +32,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         _ if let Some((sky, end)) = sky => sky::page(s, sky, end, look, cx.window_width()),
         (_, Some(step), _) => lesson(s, step, look),
         (_, _, Engine::Ready) => start(s, look),
-        (_, _, Engine::Checking) => opening(),
+        (_, _, Engine::Checking) => opening(s),
         (_, _, engine) => connect(s, engine),
     };
     // Pages cross over with a short lift while the glass around them reshapes.
@@ -228,11 +228,27 @@ fn paragraph(words: &str) -> El {
 }
 
 /// The moment between opening and knowing whether the learner is signed in.
-fn opening() -> El {
-    col()
+fn opening(s: &State) -> El {
+    let page = col()
         .gap(14.0)
         .child(title("Só um instante"))
-        .child(paragraph("Estou chamando o Antigravity."))
+        .child(paragraph("Estou chamando o Antigravity."));
+    if !s.slow {
+        return page;
+    }
+    page.child(
+        paragraph(
+            "Está demorando mais que o normal. Enquanto isso, você pode ver uma aula de exemplo.",
+        )
+        .role("status"),
+    )
+    .child(row().child(try_demo()))
+}
+
+fn try_demo() -> El {
+    quiet("Ver uma aula de exemplo")
+        .key("try-demo")
+        .on_press(press(State::try_demo))
 }
 
 /// Trouble says what happened and keeps the way forward one press away.
@@ -295,11 +311,7 @@ fn connect(s: &State, engine: Engine) -> El {
     } else if s.reviews > 0 {
         Some(review(s.reviews))
     } else {
-        Some(
-            quiet("Ver uma aula de exemplo")
-                .key("try-demo")
-                .on_press(press(State::try_demo)),
-        )
+        Some(try_demo())
     };
     col()
         .gap(14.0)

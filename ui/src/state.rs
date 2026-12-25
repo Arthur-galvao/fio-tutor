@@ -13,6 +13,9 @@ use crate::engine::Worker;
 use crate::visual::snapped;
 
 const REPLY: WakeKey = WakeKey::new(0x6669_6f02);
+const SLOW: WakeKey = WakeKey::new(0x6669_6f03);
+/// Seconds on the first screen before it says the wait is long.
+const SLOW_AFTER: f64 = 6.0;
 /// The demo answers after a beat, so the waiting state can be seen.
 const DEMO_BEAT: f64 = 0.55;
 
@@ -55,6 +58,11 @@ pub struct State {
     focused_page: u32,
     /// Give the page focus again when the wait ends.
     refocus: bool,
+    /// The first check has taken long enough to say so.
+    pub slow: bool,
+    checking_since: Option<f64>,
+    /// The real tutor, still checking, while the demo is on screen.
+    parked: Option<Worker>,
     pub backdrop: Backdrop,
     pending: Option<Pending>,
     /// What to repeat after trouble.
@@ -84,6 +92,9 @@ impl State {
             keys: false,
             focused_page: u32::MAX,
             refocus: false,
+            slow: false,
+            checking_since: None,
+            parked: None,
             // A window opens focused; later changes arrive through the view.
             backdrop: Backdrop::default(),
             pending: None,
@@ -99,6 +110,12 @@ impl State {
     }
 
     pub fn connect(&mut self, worker: Worker, waker: Waker) {
+        self.reset(worker, waker);
+        self.ask(Ask::Home);
+    }
+
+    /// The first screen, waiting on this worker.
+    fn reset(&mut self, worker: Worker, waker: Waker) {
         self.source = Source::Live(worker);
         self.waker = Some(waker);
         self.engine = Engine::Checking;
@@ -109,7 +126,6 @@ impl State {
         self.topics.clear();
         self.reviews = 0;
         self.page += 1;
-        self.ask(Ask::Home);
     }
 
     pub fn is_demo(&self) -> bool {
@@ -123,15 +139,32 @@ impl State {
 
     /// Looks around without an account.
     pub fn try_demo(&mut self) {
-        self.source = Source::Demo(Demo::default());
+        let checking = matches!(&self.pending, Some(p) if p.ask == Ask::Home);
+        // A first check on its way is kept, so leaving the demo does not start it over.
+        if let Source::Live(worker) =
+            std::mem::replace(&mut self.source, Source::Demo(Demo::default()))
+            && checking
+        {
+            self.parked = Some(worker);
+        }
         self.pending = None;
         self.trouble = None;
         self.now(Ask::Resume(0));
     }
 
     pub fn leave_demo(&mut self) {
-        if let Some(waker) = self.waker.clone() {
-            self.go_live(waker);
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        match self.parked.take() {
+            Some(worker) => {
+                self.reset(worker, waker);
+                self.pending = Some(Pending {
+                    ask: Ask::Home,
+                    due: None,
+                });
+            }
+            None => self.go_live(waker),
         }
     }
 
@@ -162,7 +195,7 @@ impl State {
     pub fn close(&mut self) -> Option<JoinHandle<()>> {
         match &mut self.source {
             Source::Live(worker) => worker.close(),
-            Source::Demo(_) => None,
+            Source::Demo(_) => self.parked.as_mut().and_then(Worker::close),
         }
     }
 
@@ -382,6 +415,19 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.refocus = false;
         tx.focus(s.focus_target(), s.keys);
         changed = true;
+    }
+    if !s.is_demo() && s.engine == Engine::Checking && s.trouble.is_none() {
+        let since = *s.checking_since.get_or_insert(now);
+        let left = since + SLOW_AFTER - now;
+        if left > 0.0 {
+            tx.wake_after_key(SLOW, Duration::from_secs_f64(left));
+        } else if !s.slow {
+            s.slow = true;
+            changed = true;
+        }
+    } else {
+        s.checking_since = None;
+        s.slow = false;
     }
     // The sky is looked at, not read: the threads keep drifting behind it. At
     // the end of a session they glide on for a moment, then rest.
