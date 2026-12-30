@@ -24,7 +24,7 @@ Em outras distribuições, baixe o **`fio-tutor-linux-x86_64.tar.gz`**, extraia 
 
 ## Usar no app do Gemini (também no celular)
 
-Prefere não instalar nada? Dá para colocar o Fio dentro do app do Gemini, com a sua conta Google. É mais simples: sem a constelação, e a revisão é por um cartão que você guarda. [Veja como](gemini/README.md).
+Prefere não instalar nada? Dá para colocar o Fio dentro do app do Gemini, com a sua conta Google. Você envia um arquivo, uma vez só, e ele monta a trilha, dá a aula e faz as revisões na conversa. Não tem a constelação nem os desenhos que se mexem. [Veja como](gemini/README.md).
 
 ## Como funciona
 

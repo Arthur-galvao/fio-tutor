@@ -1,26 +1,72 @@
 # Fio no app do Gemini
 
-Esta versão roda dentro do próprio Gemini, com a sua conta Google. Não precisa instalar nem o Fio nem o Antigravity. Para maiores de 18 anos.
+O Fio dentro do próprio Gemini, com a sua conta Google. Funciona no computador e no celular, sem instalar nada. Para maiores de 18 anos.
 
-## Colocar (uma vez só)
+## Colocar (uma vez só, uns 3 minutos)
 
-1. Baixe o arquivo [`SKILL.md`](SKILL.md): abra o link e clique no botão de baixar, no canto direito.
+1. Baixe o arquivo [`fio.zip`](fio.zip): abra o link e clique no botão de baixar, no canto direito. **Não precisa descompactar.**
 2. No computador, abra [gemini.google.com](https://gemini.google.com) e entre na sua conta.
 3. Na barra lateral, clique em **Personalizar** e depois em **Habilidades**. Se **Personalizar** não aparecer, clique antes em **Mais**.
-4. Clique em **Criar**, escolha a opção de **upload** e selecione o arquivo.
-5. Confira o texto e clique em **Criar**.
+4. Clique em **Criar**, escolha **upload** e selecione o `fio.zip`.
+5. Confira e clique em **Criar**. Pronto: ele também aparece no celular, na mesma conta.
 
-**Só tem celular?** O app do Gemini ainda não aceita o envio do arquivo. Abra o `SKILL.md`, copie o texto e mande para o Gemini assim: `Crie uma habilidade chamada fio com estas instruções, sem mudar nada:` e cole o texto embaixo. Ele pode resumir ou mudar algo, então prefira o computador se puder.
+**Só tem celular?** Abra o [`SKILL.md`](fio/SKILL.md), copie o texto e mande ao Gemini: `Crie uma habilidade chamada fio com estas instruções, sem mudar nada:` com o texto embaixo. Assim ele fica sem os arquivos de apoio: o modo artigo fica mais simples, e o Gemini pode resumir algo. Prefira o computador se puder.
 
-## Usar (computador ou celular)
+**Já tinha uma versão antiga?** Na página de Habilidades, abra o **fio**, clique em **Mais** e em **Substituir**, e envie o arquivo novo.
 
-1. Abra uma conversa nova, digite `/` e escolha **fio**. Em algumas contas o atalho é `@`.
-2. Diga o que quer aprender e quanto tempo tem. Exemplo: `quero entender juros compostos, tenho 10 minutos`.
-3. Se quiser estudar pelo seu material, anexe o arquivo ou a foto na conversa.
+## Primeira aula
 
-Durante a aula você pode dizer **travei**, **já sei**, **mais fundo** ou **parar**.
+Abra uma conversa nova, digite `/` e escolha **fio** (em algumas contas o atalho é `@`). Depois escreva o que quer. Exemplos para copiar:
 
-No fim, o Fio entrega um **cartão**. Guarde nas suas notas. Daqui a uns dias, abra uma conversa nova com o Fio e cole o cartão para revisar.
+- `quero entender juros compostos, tenho 10 minutos`
+- `tenho prova de estatística dia 20, monta uma trilha comigo`
+- `quero entender este artigo inteiro e como ele funciona` (e anexe o PDF)
+- `me ensina por estas anotações` (e anexe o arquivo ou uma foto do caderno)
+- `só 2 minutos, estou sem energia`
+
+Responda do seu jeito. Chute vale, e errar faz parte da aula.
+
+| Se você... | Diga |
+|---|---|
+| não sabe responder | **travei** |
+| já conhece aquilo | **já sei** |
+| quer um desafio | **mais fundo** |
+| se distraiu e perdeu o fio | **me perdi** |
+| precisa sair | **parar** |
+
+## Aprender um artigo inteiro
+
+Anexe o **PDF**, não só o link: pelo link o Gemini às vezes lê apenas o resumo. O Fio começa pelo problema que o artigo resolve, segue para a ideia, o funcionamento passo a passo com um exemplo pequeno, as provas e os limites. Ele diz em que seção está cada coisa e o que é opinião dele.
+
+- Diga para que precisa, se souber: `preciso apresentar`, `quero reproduzir`, `quero criticar`.
+- **mapa** mostra o que você já entendeu e o que falta.
+- **ficha** entrega o resumo de uma página, com a sua explicação junto.
+
+Um artigo costuma levar algumas aulas curtas. Dá para parar em qualquer ponto.
+
+## Voltar outro dia
+
+**O jeito mais fácil é usar uma conversa para cada assunto.** Fixe a conversa no Gemini, volte nela e diga **voltei**. O Fio começa por uma revisão curta e segue de onde parou.
+
+No fim da aula ele entrega um **cartão** com o que você acertou, o que falta rever e a data da próxima revisão. Guarde nas suas notas. Se a conversa ficar longa ou o Gemini começar a fugir do combinado, abra uma nova, chame o **fio** e cole o cartão.
+
+### Lembretes (opcional)
+
+- **Agenda:** no fim da aula, aceite quando ele oferecer. O Google Workspace precisa estar conectado ao Gemini.
+- **Pergunta do dia:** abaixo da caixa de texto, clique em **Tarefa** e envie o pedido abaixo com o seu cartão no fim. Precisa do Histórico ligado e de uma conta pessoal. Sem assinatura, o Google permite uma vez por dia, em um período do dia e não em hora exata.
+
+```
+Todo dia, à noite, use a habilidade /fio e me mande uma única pergunta de revisão deste cartão, sem a resposta:
+```
+
+## Se algo sair errado
+
+| O que aconteceu | O que fazer |
+|---|---|
+| Ele despejou a aula inteira | Diga `um passo por vez` |
+| Voltou a responder como o Gemini comum | Digite `/`, escolha **fio** de novo e diga `voltei` |
+| Uma conta ou um fato parece errado | Diga `confere isso`. O Gemini erra: confirme no seu material antes de uma prova |
+| O upload falhou | Envie o `fio.zip` do jeito que baixou, sem abrir nem renomear o que está dentro |
 
 ## O que muda em relação ao programa
 
@@ -28,7 +74,7 @@ No fim, o Fio entrega um **cartão**. Guarde nas suas notas. Daqui a uns dias, a
 |---|---|---|
 | Instalar | Fio e Antigravity | Nada, só enviar um arquivo |
 | Celular | Não | Sim |
-| Revisões | O Fio calcula e guarda | Você cola o cartão |
+| Revisões | O Fio calcula e guarda | Pela conversa, pelo cartão ou pela agenda |
 | Constelação e desenhos que se mexem | Sim | Não |
 | Seguir as regras de ensino | O programa confere cada passo | Depende do Gemini, que pode escapar delas |
 
@@ -38,4 +84,8 @@ O Google avisa que habilidades ainda não funcionam junto com o Canvas, o Deep R
 
 A conversa acontece no Gemini e segue as configurações da sua conta Google. O Fio não recebe nada. Este projeto não é um produto do Google.
 
-Passos conferidos na [Ajuda do Gemini](https://support.google.com/gemini/answer/17094296?hl=pt-BR) em 25/12/2026. **Ainda não testado em uma conta real.**
+## O que já foi conferido
+
+Passos lidos na Ajuda do Gemini em 30/12/2026: [habilidades](https://support.google.com/gemini/answer/17094296?hl=pt-BR), [formato do arquivo](https://support.google.com/gemini/answer/18977944?hl=pt-BR) e [agendamentos](https://support.google.com/gemini/answer/17094710?hl=pt-BR). **Ainda não testado em uma conta real**, nem o envio, nem a agenda, nem a pergunta do dia.
+
+Para mudar o Fio: edite `gemini/fio/` e rode `python tools/build_gemini_skill.py`, que confere as regras do Google e refaz o zip.
