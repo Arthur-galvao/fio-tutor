@@ -55,6 +55,7 @@ fn home(engine: Engine) -> Reply {
     Reply::Home(Home {
         engine,
         topics: Demo::topics(),
+        materials: Vec::new(),
         reviews: 4,
     })
 }
@@ -286,9 +287,11 @@ impl Demo {
 
     pub fn reply(&mut self, ask: Ask) -> Reply {
         match ask {
-            Ask::Home => home(Engine::Ready),
+            Ask::Home | Ask::ForgetMaterial(_) => home(Engine::Ready),
             Ask::Install => home(Engine::SignedOut),
             Ask::SignIn => home(Engine::Ready),
+            // The example is scripted: it has no use for the learner's text.
+            Ask::StartWith { topic, minutes, .. } => self.reply(Ask::Start { topic, minutes }),
             // The guitar is the topic already known here, so it opens on its sky.
             Ask::Open { topic, .. } if is_guitar(&topic) => Reply::Sky(Self::guitar_sky()),
             Ask::Start { topic, .. } | Ask::Open { topic, .. } => {

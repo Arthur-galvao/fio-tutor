@@ -1,5 +1,6 @@
 //! What a screen can ask for, and what it gets back.
 
+use crate::material::Material;
 use crate::sky::{Mission, Sky};
 use crate::visual::Visual;
 
@@ -55,6 +56,12 @@ pub enum Ask {
         topic: String,
         minutes: u8,
     },
+    /// A new lesson on the learner's own text.
+    StartWith {
+        topic: String,
+        minutes: u8,
+        material: Material,
+    },
     /// Go back to a topic: its sky when it has ideas, a lesson when it is new.
     Open {
         topic: String,
@@ -66,6 +73,8 @@ pub enum Ask {
         minutes: u8,
         mission: Mission,
     },
+    /// Delete the stored text of this topic.
+    ForgetMaterial(String),
     /// Index into [`Home::topics`].
     Resume(usize),
     Review,
@@ -81,6 +90,8 @@ pub enum Ask {
 pub struct Home {
     pub engine: Engine,
     pub topics: Vec<Topic>,
+    /// Names of all topics whose lessons use a stored text of the learner.
+    pub materials: Vec<String>,
     pub reviews: usize,
 }
 

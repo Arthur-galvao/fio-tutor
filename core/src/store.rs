@@ -91,6 +91,16 @@ CREATE INDEX concepts_by_due ON concepts(due_at);
 "#,
 ];
 
+/// Tables added without a new schema version: they change nothing older builds
+/// read, so those builds can still open the file, and deleting a topic there
+/// still removes its rows.
+const ADDITIONS: &str = "
+CREATE TABLE IF NOT EXISTS materials (
+    topic_id INTEGER PRIMARY KEY REFERENCES topics(id) ON DELETE CASCADE,
+    text     TEXT NOT NULL
+);
+";
+
 const TABLE_NAMES: &[&str] = &[
     "topics",
     "concepts",
@@ -99,6 +109,7 @@ const TABLE_NAMES: &[&str] = &[
     "sessions",
     "attempts",
     "assessments",
+    "materials",
 ];
 
 /// Assessment timing around a learning unit.
@@ -175,8 +186,11 @@ impl Store {
 
     fn from_connection(conn: Connection) -> Result<Self, StoreError> {
         conn.busy_timeout(BUSY_TIMEOUT)?;
-        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        // Deleted text is overwritten, so a removed material does not stay
+        // readable in the file.
+        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")?;
         migrate(&conn)?;
+        conn.execute_batch(ADDITIONS)?;
         Ok(Store { conn })
     }
 
@@ -485,6 +499,7 @@ impl Store {
             "items",
             "concept_prerequisites",
             "concepts",
+            "materials",
             "sessions",
             "topics",
         ] {
@@ -572,6 +587,47 @@ impl Store {
             params![now, topic_id],
         )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Keep the study text of a topic, replacing the one before.
+    pub fn set_material(&self, topic_id: i64, text: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO materials (topic_id, text) VALUES (?1, ?2)
+             ON CONFLICT (topic_id) DO UPDATE SET text = excluded.text",
+            params![topic_id, text],
+        )?;
+        Ok(())
+    }
+
+    /// The study text of the topic with this name, if it has one.
+    pub fn material(&self, topic: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT m.text FROM materials m JOIN topics t ON t.id = m.topic_id
+                 WHERE t.name = ?1",
+                [topic],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The topics that have a study text, by name.
+    pub fn topics_with_material(&self) -> Result<Vec<String>, StoreError> {
+        let mut statement = self.conn.prepare(
+            "SELECT t.name FROM materials m JOIN topics t ON t.id = m.topic_id ORDER BY t.name",
+        )?;
+        let names = statement.query_map([], |row| row.get(0))?;
+        Ok(names.collect::<Result<_, _>>()?)
+    }
+
+    /// Delete the study text of a topic. What was learned stays.
+    pub fn delete_material(&self, topic: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "DELETE FROM materials WHERE topic_id IN (SELECT id FROM topics WHERE name = ?1)",
+            [topic],
+        )?;
+        Ok(())
     }
 
     /// Keep the place in a running session, in case the window is just closed.
@@ -985,5 +1041,90 @@ mod tests {
         let reopened = Store::open(&path).unwrap();
         assert!(reopened.topic_exists("kept").unwrap());
         assert!(reopened.topic_exists("waited").unwrap());
+    }
+
+    #[test]
+    fn a_deleted_or_replaced_material_leaves_no_copy_in_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fio.db");
+        let holds = |mark: &str| {
+            let bytes = std::fs::read(&path).unwrap();
+            bytes
+                .windows(mark.len())
+                .any(|part| part == mark.as_bytes())
+        };
+        let store = Store::open(&path).unwrap();
+        let topic = store.ensure_topic("Diario", 1).unwrap();
+        // Long enough to need pages of its own, as a real text does.
+        store
+            .set_material(topic, &"primeiro-segredo ".repeat(2000))
+            .unwrap();
+        store
+            .set_material(topic, &"segundo-segredo ".repeat(10))
+            .unwrap();
+        assert!(!holds("primeiro-segredo"), "replaced text is still there");
+        store.delete_material("Diario").unwrap();
+        assert!(!holds("segundo-segredo"), "deleted text is still there");
+    }
+
+    #[test]
+    fn a_database_from_before_materials_opens_and_gains_the_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.execute_batch(
+                "INSERT INTO topics (id, name, created_at) VALUES (1, 'Biologia', 1);
+                 INSERT INTO sessions (started_at, topic_id, resume_note) VALUES (2, 1, 'mitose');",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            store.recent_topics(3).unwrap(),
+            vec![("Biologia".to_owned(), "mitose".to_owned())]
+        );
+        assert_eq!(store.material("Biologia").unwrap(), None);
+        store.set_material(1, "antes").unwrap();
+        store.set_material(1, "depois").unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            store.material("Biologia").unwrap().as_deref(),
+            Some("depois")
+        );
+        // It goes with its topic.
+        store
+            .conn
+            .execute("DELETE FROM topics WHERE id = 1", [])
+            .unwrap();
+        assert!(
+            store.export_json().unwrap()["materials"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn one_material_is_deleted_and_the_topic_stays() {
+        let (store, topic, _concept) = seeded();
+        store.set_material(topic, "texto").unwrap();
+        assert_eq!(store.topics_with_material().unwrap(), ["Algebra"]);
+        store.delete_material("Outro").unwrap();
+        assert_eq!(store.topics_with_material().unwrap(), ["Algebra"]);
+        store.delete_material("Algebra").unwrap();
+        assert!(store.topics_with_material().unwrap().is_empty());
+        assert_eq!(store.topic_id("Algebra").unwrap(), Some(topic));
+    }
+
+    #[test]
+    fn delete_all_removes_materials() {
+        let (store, topic, _concept) = seeded();
+        store.set_material(topic, "texto").unwrap();
+        store.delete_all().unwrap();
+        assert_eq!(store.material("Algebra").unwrap(), None);
     }
 }

@@ -1,7 +1,7 @@
 //! Colours, type and the glass itself.
 
 use rune::tok::motion;
-use rune::{BackdropBlur, Color, Cx, El, Shadow, TextStyle, col, text};
+use rune::{BackdropBlur, Color, Cx, El, Shadow, TextStyle, auto_grow, col, text};
 
 /// `0xrrggbb` in sRGB; `Color` holds linear light.
 pub fn rgb(hex: u32) -> Color {
@@ -117,6 +117,8 @@ fn control(label: &str, style: TextStyle) -> El {
         .motion(motion::SNAPPY)
         .role("button")
         .focusable(true)
+        // Tab reaches the page first; help and the top bar say otherwise.
+        .tab_index(1)
 }
 
 /// The one thing to do next. `ready` false keeps its place but steps back.
@@ -157,10 +159,43 @@ pub fn option() -> El {
         .motion(motion::SNAPPY)
         .role("button")
         .focusable(true)
+        .tab_index(1)
+}
+
+/// A text box that grows with what is in it, then scrolls inside its rim.
+pub fn area(input: El, focused: bool) -> El {
+    let input = input
+        .tab_index(1)
+        .w_full()
+        .px(18.0)
+        .py(14.0)
+        .color(ink())
+        .caret(thread(), thread().alpha(0.30));
+    col()
+        .w_full()
+        .shrink_by(0.0)
+        .radius(16.0)
+        .fill(Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.26,
+        })
+        .border(
+            1.0,
+            if focused {
+                thread().alpha(0.85)
+            } else {
+                Color::WHITE.alpha(0.16)
+            },
+        )
+        .motion(motion::SNAPPY)
+        .child(auto_grow(input, 5, 9))
 }
 
 pub fn field(input: El, focused: bool) -> El {
     input
+        .tab_index(1)
         .w_full()
         .px(18.0)
         .py(14.0)

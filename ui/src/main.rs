@@ -69,6 +69,12 @@ fn main() {
             ("install", |_| {}),
             ("sign-in", |s| s.engine = Engine::SignedOut),
             ("start", ready),
+            ("material", |s| {
+                ready(s);
+                s.topic = rune::TextEdit::new("Violão");
+                s.materials = vec!["Violão".into()];
+                s.material_open = true;
+            }),
             ("explain", |s| {
                 ready(s);
                 s.now(Ask::Resume(0));
@@ -156,7 +162,7 @@ mod tests {
     use std::time::Instant;
     use tutor_core::acp::AcpConfig;
     use tutor_core::agy::AgyError;
-    use tutor_core::lesson::Kind;
+    use tutor_core::lesson::{Home, Kind, Trouble};
     use tutor_core::store::Store;
     use tutor_core::tutor::{Agent, Tutor, system_clock};
 
@@ -196,6 +202,269 @@ mod tests {
 
     fn kind(rt: &Runtime<State>) -> Option<Kind> {
         rt.state.step.as_ref().map(|s| s.kind)
+    }
+
+    fn focused(rt: &Runtime<State>) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key.map(|k| k.to_string()))
+    }
+
+    fn plain(key: Key) -> KeyEvent {
+        KeyEvent {
+            key,
+            mods: Mods::default(),
+        }
+    }
+
+    /// Enter on the focused control, then the demo's beat.
+    fn enter(rt: &mut Runtime<State>) {
+        rt.key(plain(Key::Enter));
+        rt.key_up(plain(Key::Enter));
+        settle(rt);
+    }
+
+    fn tab(rt: &mut Runtime<State>) {
+        rt.key(plain(Key::Tab));
+        rt.frame(0.0);
+    }
+
+    #[test]
+    fn every_new_page_puts_focus_where_the_next_step_is() {
+        let mut rt = app();
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+        enter(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+        enter(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("topic"));
+        press(&mut rt, "topic-0");
+        assert_eq!(focused(&rt).as_deref(), Some("continue"));
+        enter(&mut rt);
+        // A question: nothing that answers, and one Tab to the first choice.
+        assert_eq!(kind(&rt), Some(Kind::Question));
+        assert_eq!(focused(&rt).as_deref(), Some("title"));
+        enter(&mut rt);
+        assert_eq!(kind(&rt), Some(Kind::Question));
+        tab(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("choice-0"));
+        enter(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("continue"));
+        enter(&mut rt);
+        assert_eq!(kind(&rt), Some(Kind::End));
+        assert_eq!(focused(&rt).as_deref(), Some("leave"));
+    }
+
+    #[test]
+    fn a_typed_question_focuses_its_field() {
+        let mut rt = app();
+        press(&mut rt, "next");
+        press(&mut rt, "next");
+        press(&mut rt, "topic-1");
+        press(&mut rt, "mission-2");
+        press(&mut rt, "begin");
+        assert!(rt.state.step.as_ref().unwrap().choices.is_empty());
+        assert_eq!(focused(&rt).as_deref(), Some("answer"));
+    }
+
+    #[test]
+    fn a_sky_focuses_the_picked_mission() {
+        let mut rt = app();
+        press(&mut rt, "next");
+        press(&mut rt, "next");
+        press(&mut rt, "topic-1");
+        assert_eq!(focused(&rt).as_deref(), Some("mission-0"));
+    }
+
+    #[test]
+    fn focus_follows_a_sign_in_that_is_cancelled() {
+        let (mut rt, dir, _) = live("auth_stall");
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+        enter(&mut rt);
+        // An Enter too many does not cancel the sign-in it just opened.
+        enter(&mut rt);
+        assert!(rt.state.waiting_for_sign_in());
+        press(&mut rt, "give-up");
+        wait(&mut rt);
+        settle(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+        rt.state.close().expect("the worker runs").join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_retried_sign_in_can_be_cancelled() {
+        let (mut rt, dir, _) = live("auth_stall");
+        enter(&mut rt);
+        rt.state.receive(Reply::Trouble(Trouble {
+            title: "Demorou".into(),
+            body: "Tente de novo.".into(),
+        }));
+        settle(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("retry"));
+        enter(&mut rt);
+        assert!(rt.state.waiting_for_sign_in());
+        press(&mut rt, "give-up");
+        wait(&mut rt);
+        settle(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+        rt.state.close().expect("the worker runs").join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_sign_in_gives_the_button_its_focus_back() {
+        let mut rt = app();
+        rt.state.engine = Engine::SignedOut;
+        settle(&mut rt);
+        rt.state.ask(Ask::SignIn);
+        tab(&mut rt);
+        assert_ne!(focused(&rt).as_deref(), Some("next"));
+        rt.state.receive(Reply::Home(Home {
+            engine: Engine::SignedOut,
+            topics: Vec::new(),
+            materials: Vec::new(),
+            reviews: 0,
+        }));
+        settle(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+    }
+
+    #[test]
+    fn the_end_of_a_sky_session_does_not_focus_a_new_lesson() {
+        let mut rt = app();
+        rt.state.engine = Engine::Ready;
+        rt.state.now(Ask::Resume(1));
+        rt.state.now(Ask::Stop);
+        settle(&mut rt);
+        assert!(rt.find("light-next").is_some());
+        assert_eq!(focused(&rt).as_deref(), Some("leave"));
+    }
+
+    #[test]
+    fn choices_come_before_the_visual_on_a_narrow_window() {
+        let mut rt = sized(440.0, 900.0);
+        rt.state.engine = Engine::Ready;
+        rt.state.now(Ask::Resume(0));
+        let visual = rt.state.step.as_ref().unwrap().visual.clone();
+        rt.state.now(Ask::Continue);
+        rt.state.step.as_mut().unwrap().visual = visual;
+        rt.state.values = vec![10.0];
+        settle(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("title"));
+        assert!(rt.find("control-0").is_some());
+        tab(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("choice-0"));
+    }
+
+    #[test]
+    fn tab_goes_through_the_page_then_help_then_the_top_bar() {
+        let mut rt = app();
+        rt.state.ask(Ask::Resume(0));
+        settle(&mut rt);
+        let mut order = vec![focused(&rt).unwrap()];
+        for _ in 0..12 {
+            tab(&mut rt);
+            order.push(focused(&rt).unwrap_or_default());
+        }
+        let at = |key: &str| {
+            order
+                .iter()
+                .position(|k| k == key)
+                .unwrap_or_else(|| panic!("{key} in {order:?}"))
+        };
+        assert!(at("continue") < at("stuck"), "{order:?}");
+        assert!(at("stop") < at("pause-backdrop"), "{order:?}");
+    }
+
+    #[test]
+    fn focus_stays_put_while_the_page_does_not_change() {
+        let mut rt = app();
+        press(&mut rt, "next");
+        press(&mut rt, "next");
+        tab(&mut rt);
+        let moved = focused(&rt);
+        assert_ne!(moved.as_deref(), Some("topic"));
+        settle(&mut rt);
+        assert_eq!(focused(&rt), moved);
+    }
+
+    #[test]
+    fn a_held_enter_does_not_run_through_pages() {
+        // Install and sign-in share a button: held Enter must stop at the first.
+        let mut rt = app();
+        let held = plain(Key::Enter);
+        rt.key(held.clone());
+        settle(&mut rt);
+        let page = rt.state.page;
+        assert_eq!(focused(&rt).as_deref(), Some("next"));
+        for _ in 0..20 {
+            rt.repeat_key(held.clone());
+            settle(&mut rt);
+        }
+        assert_eq!(rt.state.page, page);
+        rt.key_up(held);
+
+        enter(&mut rt);
+        press(&mut rt, "topic-0");
+        let enter_key = plain(Key::Enter);
+        rt.key(enter_key.clone());
+        settle(&mut rt);
+        assert_eq!(kind(&rt), Some(Kind::Question));
+        let page = rt.state.page;
+        for _ in 0..20 {
+            rt.repeat_key(enter_key.clone());
+            settle(&mut rt);
+        }
+        assert_eq!(rt.state.page, page);
+    }
+
+    #[test]
+    fn the_ring_shows_for_the_keyboard_only() {
+        let ring = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.focused)
+                .is_some_and(|e| e.focus_visible)
+        };
+        let mut rt = app();
+        press(&mut rt, "next");
+        assert!(!ring(&rt));
+        enter(&mut rt);
+        assert!(ring(&rt));
+    }
+
+    #[test]
+    fn a_slow_first_check_says_so_and_offers_the_example() {
+        let opened = Arc::new(AtomicUsize::new(0));
+        let count = opened.clone();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let worker = engine::Worker::with(Arc::new(|| {}), move || -> Option<Tutor<Absent>> {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = held.recv();
+            None
+        });
+        let mut rt = app();
+        rt.state.connect(worker, Arc::new(|| {}));
+        settle(&mut rt);
+        assert!(rt.find("try-demo").is_none());
+        for _ in 0..4 {
+            settle(&mut rt);
+        }
+        assert!(rt.state.slow);
+        assert_eq!(focused(&rt).as_deref(), Some("title"));
+        press(&mut rt, "try-demo");
+        assert!(rt.state.is_demo());
+        press(&mut rt, "leave-demo");
+        assert_eq!(rt.state.engine, Engine::Checking);
+        drop(release);
+        let since = Instant::now();
+        while rt.state.trouble.is_none() && since.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.trouble.is_some());
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -353,7 +622,11 @@ mod tests {
 
     /// The window, the worker thread and an agent process together.
     fn live(scenario: &'static str) -> (Runtime<State>, PathBuf, Arc<AtomicUsize>) {
-        let dir = std::env::temp_dir().join(format!("fio-{scenario}-{}", std::process::id()));
+        // Tests run side by side, so each one gets its own folder.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let number = NEXT.fetch_add(1, Ordering::SeqCst);
+        let dir =
+            std::env::temp_dir().join(format!("fio-{scenario}-{}-{number}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (program, folder) = (scripted_agent(), dir.clone());
@@ -558,5 +831,275 @@ mod tests {
         assert!(said.contains("Postura da mão, vale revisar"), "{said}");
         press(&mut rt, "home");
         assert!(rt.state.sky.is_none());
+    }
+
+    /// The demo's page where the person says what they want to learn.
+    fn topic_page() -> Runtime<State> {
+        let mut rt = app();
+        press(&mut rt, "next");
+        press(&mut rt, "next");
+        rt
+    }
+
+    #[test]
+    fn own_material_stays_out_of_the_way_until_asked_for() {
+        let mut rt = topic_page();
+        assert!(rt.find("material").is_none());
+        assert!(rt.find("open-file").is_none());
+        assert_eq!(focused(&rt).as_deref(), Some("topic"));
+        press(&mut rt, "use-material");
+        assert_eq!(focused(&rt).as_deref(), Some("material"));
+        assert!(rt.find("open-file").is_some());
+        rt.ime(rune::Ime::Commit("A mitose.".into()));
+        settle(&mut rt);
+        assert_eq!(rt.state.material.text, "A mitose.");
+        // Return is a new line here, not the start of the lesson.
+        enter(&mut rt);
+        assert!(rt.state.step.is_none());
+        press(&mut rt, "drop-material");
+        assert!(rt.find("material").is_none());
+        assert_eq!(rt.state.material.text, "");
+        assert_eq!(focused(&rt).as_deref(), Some("use-material"));
+    }
+
+    #[test]
+    fn the_keyboard_reaches_own_material() {
+        let mut rt = topic_page();
+        for _ in 0..12 {
+            if focused(&rt).as_deref() == Some("use-material") {
+                break;
+            }
+            tab(&mut rt);
+        }
+        assert_eq!(focused(&rt).as_deref(), Some("use-material"));
+        enter(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("material"));
+    }
+
+    #[test]
+    fn a_text_that_does_not_fit_is_said_so() {
+        let mut rt = topic_page();
+        press(&mut rt, "use-material");
+        assert_eq!(rt.state.material_cut(), None);
+        rt.ime(rune::Ime::Commit("palavra ".repeat(6_000)));
+        settle(&mut rt);
+        let notice = rt.state.material_cut().unwrap();
+        assert_eq!(
+            notice,
+            "O texto tem 47.999 caracteres. A aula vai usar só os primeiros 39.999."
+        );
+        let on_screen = rt.elements().into_iter().any(|e| {
+            e.accessible_name
+                .or(e.label)
+                .is_some_and(|said| said.contains("47.999"))
+        });
+        assert!(on_screen);
+    }
+
+    /// Runs frames until the file has been read.
+    fn read(rt: &mut Runtime<State>) {
+        let start = Instant::now();
+        while rt.state.reading_file() {
+            assert!(start.elapsed() < Duration::from_secs(30), "no file");
+            std::thread::sleep(Duration::from_millis(5));
+            rt.frame(1.0 / 60.0);
+        }
+        settle(rt);
+    }
+
+    #[test]
+    fn a_file_still_being_read_holds_the_lesson_and_can_be_dropped() {
+        let mut rt = topic_page();
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Juros".into()));
+        press(&mut rt, "use-material");
+        rt.state
+            .load_material(std::env::temp_dir().join("fio-no-such-file.txt"));
+        rt.state.start();
+        assert!(!rt.state.busy(), "the lesson would start without the text");
+        rt.state.drop_material();
+        assert!(!rt.state.reading_file());
+        rt.state.start();
+        assert!(rt.state.busy());
+    }
+
+    #[test]
+    fn what_was_typed_in_the_example_does_not_reach_a_real_lesson() {
+        let (mut rt, dir, _) = live("lesson");
+        // Opened during a check, the example keeps the worker for later.
+        rt.state.ask(Ask::Home);
+        rt.state.try_demo();
+        rt.state.leave();
+        settle(&mut rt);
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Diário".into()));
+        press(&mut rt, "use-material");
+        rt.ime(rune::Ime::Commit("Texto particular.".into()));
+        settle(&mut rt);
+        assert_eq!(rt.state.material.text, "Texto particular.");
+        rt.state.leave_demo();
+        wait(&mut rt);
+        assert!(!rt.state.is_demo());
+        assert_eq!(rt.state.topic.text, "");
+        assert_eq!(rt.state.material.text, "");
+        assert!(!rt.state.material_open);
+        rt.state.close().expect("the worker runs").join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_stored_material_can_be_deleted_but_not_during_a_wait() {
+        let mut rt = topic_page();
+        let home = |engine| {
+            Reply::Home(Home {
+                engine,
+                topics: Vec::new(),
+                // More than the recent topics on the list.
+                materials: ["A", "B", "C", "D"].map(String::from).into(),
+                reviews: 1,
+            })
+        };
+        rt.state.receive(home(Engine::Missing));
+        settle(&mut rt);
+        assert!(rt.find("next").is_some());
+        assert!(rt.find("forget-3").is_some(), "without Antigravity too");
+        rt.state.receive(home(Engine::Ready));
+        settle(&mut rt);
+        let off = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forget-3"))
+                .expect("on screen")
+                .disabled
+        };
+        assert!(!off(&rt));
+        let (x, y) = rt.find("review").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.state.busy());
+        assert!(off(&rt));
+    }
+
+    #[test]
+    fn a_stored_material_is_shown_and_can_be_deleted() {
+        let (mut rt, dir, _) = live("lesson");
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Juros".into()));
+        press(&mut rt, "use-material");
+        rt.ime(rune::Ime::Commit("Juros sobre juros.".into()));
+        settle(&mut rt);
+        press(&mut rt, "start");
+        wait(&mut rt);
+        rt.state.leave();
+        wait(&mut rt);
+        assert!(rt.find("forget-0").is_some());
+        assert!(rt.find("forget-typed").is_none());
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Juros".into()));
+        settle(&mut rt);
+        assert!(rt.find("forget-typed").is_some());
+        press(&mut rt, "forget-typed");
+        wait(&mut rt);
+        assert!(rt.find("forget-typed").is_none());
+        assert!(rt.find("forget-0").is_none());
+        assert!(rt.find("topic-0").is_some());
+        assert_eq!(focused(&rt).as_deref(), Some("topic"));
+        let store = Store::open(dir.join("fio.db")).unwrap();
+        assert_eq!(store.material("Juros").unwrap(), None);
+        rt.state.close().expect("the worker runs").join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_text_file_fills_the_field() {
+        let dir = std::env::temp_dir().join(format!("fio-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("notas.md");
+        std::fs::write(&path, b"a\xe7\xe3o\r\nfim").unwrap();
+        let mut rt = topic_page();
+        press(&mut rt, "use-material");
+        press(&mut rt, "open-file");
+        let (_, options) = rt.file_dialog().expect("the system window is asked for");
+        assert_eq!(options.filters[0].1, ["txt", "md"]);
+        rt.state.load_material(path);
+        read(&mut rt);
+        assert_eq!(rt.state.material.text, "ação\nfim");
+        assert_eq!(rt.state.material_note, None);
+        rt.state.load_material(dir.join("sumiu.txt"));
+        read(&mut rt);
+        assert_eq!(rt.state.material.text, "ação\nfim");
+        assert!(rt.state.material_note.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_lesson_starts_with_the_material() {
+        let (mut rt, dir, _) = live("lesson");
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Juros".into()));
+        settle(&mut rt);
+        press(&mut rt, "use-material");
+        rt.ime(rune::Ime::Commit("Juros sobre juros.".into()));
+        settle(&mut rt);
+        press(&mut rt, "start");
+        wait(&mut rt);
+        assert_eq!(kind(&rt), Some(Kind::Explain));
+        let prompts = std::fs::read_to_string(dir.join("agent/prompts.log")).unwrap();
+        assert!(
+            prompts.contains(r#""text":"Juros sobre juros.""#),
+            "{prompts}"
+        );
+        rt.state.close().expect("the worker runs").join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn going_back_after_a_lesson_that_did_not_start_keeps_the_pasted_text() {
+        let mut rt = topic_page();
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Juros".into()));
+        press(&mut rt, "use-material");
+        rt.ime(rune::Ime::Commit("Texto que demorei a juntar.".into()));
+        settle(&mut rt);
+        rt.state.receive(Reply::Trouble(Trouble {
+            title: "Sem resposta".into(),
+            body: "Tente de novo.".into(),
+        }));
+        settle(&mut rt);
+        press(&mut rt, "leave");
+        assert!(rt.state.trouble.is_none());
+        assert_eq!(rt.state.topic.text, "Juros");
+        assert_eq!(rt.state.material.text, "Texto que demorei a juntar.");
+        assert!(rt.state.material_open);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_as_text_says_what_to_do_instead() {
+        let dir = std::env::temp_dir().join(format!("fio-utf16-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // What Windows programs call "Unicode".
+        let path = dir.join("unicode.txt");
+        std::fs::write(&path, b"\xff\xfeo\x00i\x00").unwrap();
+        let mut rt = topic_page();
+        press(&mut rt, "use-material");
+        rt.state.load_material(path);
+        read(&mut rt);
+        let note = rt.state.material_note.expect("a note");
+        assert!(note.contains("cole"), "{note}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_note_about_a_file_keeps_the_focus_on_its_button() {
+        let mut rt = topic_page();
+        press(&mut rt, "use-material");
+        tab(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("open-file"));
+        rt.state
+            .load_material(std::env::temp_dir().join("fio-no-such-file.txt"));
+        read(&mut rt);
+        assert!(rt.state.material_note.is_some());
+        assert_eq!(focused(&rt).as_deref(), Some("open-file"));
     }
 }

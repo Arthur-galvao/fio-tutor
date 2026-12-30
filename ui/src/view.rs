@@ -3,10 +3,12 @@
 use std::cmp::Ordering;
 
 use rune::tok::motion;
-use rune::{Color, Cx, El, ScrollSpec, Transition, Tx, col, el, row, text, text_input};
+use rune::{
+    Color, Cx, El, FileDialogOptions, ScrollSpec, Transition, Tx, col, el, row, text, text_input,
+};
 
 use crate::look::{
-    BODY, LABEL, Look, SMALL, TITLE, field, ink, ink_faint, ink_soft, option, primary, quiet,
+    BODY, LABEL, Look, SMALL, TITLE, area, field, ink, ink_faint, ink_soft, option, primary, quiet,
     thread,
 };
 use crate::sky;
@@ -32,7 +34,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         _ if let Some((sky, end)) = sky => sky::page(s, sky, end, look, cx.window_width()),
         (_, Some(step), _) => lesson(s, step, look),
         (_, _, Engine::Ready) => start(s, look),
-        (_, _, Engine::Checking) => opening(),
+        (_, _, Engine::Checking) => opening(s),
         (_, _, engine) => connect(s, engine),
     };
     // Pages cross over with a short lift while the glass around them reshapes.
@@ -118,6 +120,30 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         )
 }
 
+/// A press that may change the page.
+pub fn press(act: impl Fn(&mut State) + 'static) -> impl Fn(&mut State, &mut Tx) {
+    move |s: &mut State, tx: &mut Tx| {
+        s.pressed(tx.by_keys());
+        act(s);
+    }
+}
+
+/// A press whose control goes away or is disabled while the answer is on its way.
+pub fn press_and_wait(act: impl Fn(&mut State) + 'static) -> impl Fn(&mut State, &mut Tx) {
+    move |s: &mut State, tx: &mut Tx| {
+        s.pressed(tx.by_keys());
+        act(s);
+        s.waits(tx);
+    }
+}
+
+/// Cancelling a wait.
+pub fn press_give_up(s: &mut State, tx: &mut Tx) {
+    s.pressed(tx.by_keys());
+    s.give_up();
+    s.refocus_later();
+}
+
 fn top(s: &State) -> El {
     let paused = s.backdrop.paused;
     let bar = row()
@@ -147,7 +173,8 @@ fn top(s: &State) -> El {
             quiet("Início")
                 .key("home")
                 .color(ink())
-                .on_press(State::leave),
+                .tab_index(0)
+                .on_press(press(State::leave)),
         )
     } else {
         bar
@@ -157,7 +184,8 @@ fn top(s: &State) -> El {
             quiet("Sair do exemplo")
                 .key("leave-demo")
                 .color(ink())
-                .on_press(State::leave_demo),
+                .tab_index(0)
+                .on_press(press(State::leave_demo)),
         )
     } else {
         bar
@@ -170,6 +198,7 @@ fn top(s: &State) -> El {
         })
         .key("pause-backdrop")
         .color(ink())
+        .tab_index(0)
         .on_press(|s: &mut State| s.backdrop.paused = !s.backdrop.paused),
     )
 }
@@ -187,6 +216,9 @@ fn title(words: &str) -> El {
         .w_full()
         .wrap()
         .role("heading")
+        // Focus can rest here, where Enter does nothing; Tab goes on from it.
+        .focusable(true)
+        .tab_index(-1)
 }
 
 fn paragraph(words: &str) -> El {
@@ -198,11 +230,31 @@ fn paragraph(words: &str) -> El {
 }
 
 /// The moment between opening and knowing whether the learner is signed in.
-fn opening() -> El {
-    col()
+fn opening(s: &State) -> El {
+    let page = col()
         .gap(14.0)
         .child(title("Só um instante"))
-        .child(paragraph("Estou chamando o Antigravity."))
+        .child(paragraph("Estou chamando o Antigravity."));
+    if !s.slow {
+        return page;
+    }
+    page.child(
+        paragraph(
+            "Está demorando mais que o normal. Enquanto isso, você pode ver uma aula de exemplo.",
+        )
+        .role("status"),
+    )
+    .child(row().child(try_demo()))
+}
+
+fn try_demo() -> El {
+    quiet("Ver uma aula de exemplo")
+        .key("try-demo")
+        .on_press(press(State::try_demo))
+}
+
+fn cancel() -> El {
+    quiet("Cancelar").key("give-up").on_press(press_give_up)
 }
 
 /// Trouble says what happened and keeps the way forward one press away.
@@ -226,13 +278,15 @@ fn stumble(s: &State, trouble: &Trouble) -> El {
                         !s.busy(),
                     )
                     .key("retry")
-                    .on_press(State::retry),
+                    .on_press(press_and_wait(State::retry)),
                 )
-                .child(
+                .child(if s.waiting_for_sign_in() {
+                    cancel()
+                } else {
                     quiet("Voltar ao início")
                         .key("leave")
-                        .on_press(State::leave),
-                ),
+                        .on_press(press(State::leave))
+                }),
         )
 }
 
@@ -259,17 +313,13 @@ fn connect(s: &State, engine: Engine) -> El {
         _ => action,
     };
     let aside = if s.waiting_for_sign_in() {
-        Some(quiet("Cancelar").key("give-up").on_press(State::give_up))
+        Some(cancel())
     } else if s.busy() || s.is_demo() {
         None
     } else if s.reviews > 0 {
         Some(review(s.reviews))
     } else {
-        Some(
-            quiet("Ver uma aula de exemplo")
-                .key("try-demo")
-                .on_press(State::try_demo),
-        )
+        Some(try_demo())
     };
     col()
         .gap(14.0)
@@ -288,7 +338,7 @@ fn connect(s: &State, engine: Engine) -> El {
                 .child(
                     primary(label, !s.busy())
                         .key("next")
-                        .on_press(move |s: &mut State| s.ask(ask.clone())),
+                        .on_press(press_and_wait(move |s| s.ask(ask.clone()))),
                 )
                 .children(aside),
         )
@@ -299,10 +349,11 @@ fn connect(s: &State, engine: Engine) -> El {
                 .w_full()
                 .wrap(),
         )
+        .children(stored_materials(s))
 }
 
 fn start(s: &State, look: Look) -> El {
-    let ready = !s.topic.text.trim().is_empty() && !s.busy();
+    let ready = !s.topic.text.trim().is_empty() && !s.busy() && !s.reading_file();
     let input = field(
         text_input(&s.topic, BODY).placeholder("Escreva do seu jeito", ink_faint()),
         s.topic.focused,
@@ -310,7 +361,10 @@ fn start(s: &State, look: Look) -> El {
     .key("topic")
     .label("O que você quer aprender?")
     .on_edit(|s: &mut State| &mut s.topic)
-    .on_submit(|s: &mut State, _: &mut Tx| s.start());
+    .on_submit(|s: &mut State, _: &mut Tx| {
+        s.pressed(true);
+        s.start();
+    });
 
     let times = [5_u8, 15, 25].map(|minutes| {
         let on = s.minutes == minutes;
@@ -320,7 +374,7 @@ fn start(s: &State, look: Look) -> El {
             .checked(on)
             .color(if on { ink() } else { ink_soft() })
             .fill(Color::WHITE.alpha(if on { 0.18 } else { 0.0 }))
-            .on_press(move |s: &mut State| s.minutes = minutes)
+            .on_press(press(move |s| s.minutes = minutes))
     });
     let time = row()
         .gap(4.0)
@@ -336,13 +390,13 @@ fn start(s: &State, look: Look) -> El {
         ready,
     )
     .key("start")
-    .on_press(|s: &mut State| s.start());
+    .on_press(press_and_wait(State::start));
     let go = row()
         .gap(8.0)
         .center_y()
         .children(
             s.waiting_for_lesson()
-                .then(|| quiet("Cancelar").key("give-up").on_press(State::give_up)),
+                .then(|| quiet("Cancelar").key("give-up").on_press(press_give_up)),
         )
         .child(go);
     let controls = if look.narrow {
@@ -360,6 +414,7 @@ fn start(s: &State, look: Look) -> El {
         .gap(18.0)
         .child(title("O que você quer aprender?"))
         .child(input)
+        .child(own_material(s))
         .child(controls);
     if !s.topics.is_empty() {
         page = page.child(
@@ -384,20 +439,172 @@ fn start(s: &State, look: Look) -> El {
                                 .w_full()
                                 .wrap(),
                         )
-                        .on_press({
+                        .on_press(press({
                             let name = topic.name.clone();
-                            move |s: &mut State| {
+                            move |s| {
                                 let (topic, minutes) = (name.clone(), s.minutes);
                                 s.ask(Ask::Open { topic, minutes });
                             }
-                        })
+                        }))
                 })),
         );
     }
     if s.reviews > 0 {
         page = page.child(row().child(review(s.reviews)));
     }
-    page
+    page.children(stored_materials(s))
+}
+
+/// Every stored text, so none is kept without the learner seeing it.
+fn stored_materials(s: &State) -> Option<El> {
+    (!s.materials.is_empty()).then(|| {
+        col()
+            .w_full()
+            .gap(4.0)
+            .pt(12.0)
+            .child(
+                text("Materiais seus guardados neste computador")
+                    .font(SMALL)
+                    .color(ink_faint())
+                    .w_full()
+                    .wrap(),
+            )
+            .children(s.materials.iter().enumerate().map(|(i, topic)| {
+                let label = format!("Apagar o de {topic}");
+                row().child(forget_material(s, topic, &label, format!("forget-{i}")))
+            }))
+    })
+}
+
+/// Deletes the stored text of a topic. Off during a wait, which would drop the
+/// request.
+fn forget_material(s: &State, topic: &str, label: &str, key: String) -> El {
+    let name = topic.to_owned();
+    let button = quiet(label);
+    let button = if s.busy() {
+        button.color(ink_faint()).disabled(true)
+    } else {
+        button
+    };
+    button
+        .key(key)
+        .label(format!("Apagar o material guardado de {topic}"))
+        .on_press(press_and_wait(move |s| {
+            s.ask(Ask::ForgetMaterial(name.clone()));
+        }))
+}
+
+/// Studying from the learner's own text: one quiet line until it is wanted.
+fn own_material(s: &State) -> El {
+    let stored = s.uses_stored_material().then(|| {
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(
+                text("Você já tem um material guardado neste assunto, e a aula vai usar ele.")
+                    .role("status")
+                    .font(SMALL)
+                    .color(ink())
+                    .w_full()
+                    .wrap(),
+            )
+            .child(row().child(forget_material(
+                s,
+                s.topic.text.trim(),
+                "Apagar o material guardado",
+                "forget-typed".into(),
+            )))
+    });
+    col()
+        .w_full()
+        .gap(8.0)
+        .children(stored)
+        .child(material_field(s))
+}
+
+fn material_field(s: &State) -> El {
+    if !s.material_open {
+        return row().child(quiet("Usar meu material").key("use-material").on_press(
+            |s: &mut State, tx: &mut Tx| {
+                s.pressed(tx.by_keys());
+                s.material_open = true;
+                tx.focus("material", tx.by_keys());
+            },
+        ));
+    }
+    let input = text_input(&s.material, BODY)
+        .placeholder("Cole aqui o texto que você quer estudar", ink_faint())
+        .key("material")
+        .label("Seu material")
+        .return_inserts_newline(true)
+        .on_edit(|s: &mut State| &mut s.material)
+        .on_input_change(|s: &mut State, _: &mut Tx| s.edited_material())
+        .on_submit(|s: &mut State, _: &mut Tx| {
+            s.pressed(true);
+            s.start();
+        });
+    let mut block = col()
+        .w_full()
+        .gap(8.0)
+        .child(area(input, s.material.focused));
+    let notes = [
+        s.material_cut(),
+        s.material_note,
+        s.reading_file().then_some("Abrindo o arquivo…"),
+    ];
+    for note in notes.into_iter().flatten() {
+        // Keyed, like what follows: a note that appears must not move focus.
+        block = block.child(
+            text(note.to_owned())
+                .key(format!("note-{note}"))
+                .role("status")
+                .font(SMALL)
+                .color(ink())
+                .w_full()
+                .wrap(),
+        );
+    }
+    block
+        .child(
+            text(if s.is_demo() {
+                "A aula de exemplo não usa o seu material: ele não é enviado nem guardado."
+            } else {
+                "O texto vai para o Google junto com a aula, pelo Antigravity, usa a cota da sua conta e fica guardado neste computador para as próximas aulas deste assunto, até você apagar aqui."
+            })
+                .key("material-privacy")
+                .font(SMALL)
+                .color(ink_faint())
+                .w_full()
+                .wrap(),
+        )
+        .child(
+            row()
+                .key("material-actions")
+                .gap(8.0)
+                .child(quiet("Abrir arquivo").key("open-file").on_press(open_file))
+                .child(quiet("Tirar material").key("drop-material").on_press(
+                    |s: &mut State, tx: &mut Tx| {
+                        s.pressed(tx.by_keys());
+                        s.drop_material();
+                        tx.focus("use-material", tx.by_keys());
+                    },
+                )),
+        )
+}
+
+/// The system's own window for picking a text file.
+fn open_file(s: &mut State, tx: &mut Tx) {
+    s.pressed(tx.by_keys());
+    let options = FileDialogOptions {
+        title: "Abrir um texto".into(),
+        ..FileDialogOptions::default()
+    }
+    .filter("Texto", &["txt", "md"]);
+    tx.open_file(options, |s: &mut State, result, _| match result {
+        Ok(Some(path)) => s.load_material(path),
+        Ok(None) => {}
+        Err(_) => s.material_note = Some("Não consegui abrir a janela de arquivos."),
+    });
 }
 
 /// Reviews need no AI, so this also shows up when there is no connection.
@@ -409,7 +616,7 @@ fn review(count: usize) -> El {
     };
     quiet(&label)
         .key("review")
-        .on_press(|s: &mut State| s.ask(Ask::Review))
+        .on_press(press_and_wait(|s| s.ask(Ask::Review)))
 }
 
 fn lesson(s: &State, step: &Step, look: Look) -> El {
@@ -444,7 +651,7 @@ fn lesson(s: &State, step: &Step, look: Look) -> El {
                                 )
                                 .child(text(unbroken(choice)).font(LABEL).color(ink()).wrap()),
                         )
-                        .on_press(move |s: &mut State| s.ask(Ask::Answer(answer.clone())))
+                        .on_press(press(move |s| s.ask(Ask::Answer(answer.clone()))))
                 }))
         }
         Kind::Question => {
@@ -456,24 +663,27 @@ fn lesson(s: &State, step: &Step, look: Look) -> El {
             .key("answer")
             .label("Sua resposta")
             .on_edit(|s: &mut State| &mut s.answer)
-            .on_submit(|s: &mut State, _: &mut Tx| s.send_answer());
+            .on_submit(|s: &mut State, _: &mut Tx| {
+                s.pressed(true);
+                s.send_answer();
+            });
             col().w_full().gap(14.0).child(input).child(
                 row().child(
                     primary("Responder", ready)
                         .key("send")
-                        .on_press(|s: &mut State| s.send_answer()),
+                        .on_press(press_and_wait(State::send_answer)),
                 ),
             )
         }
         Kind::End => row().child(
             primary("Voltar ao início", true)
                 .key("leave")
-                .on_press(State::leave),
+                .on_press(press(State::leave)),
         ),
         Kind::Explain | Kind::Feedback => row().child(
             primary("Continuar", !s.busy())
                 .key("continue")
-                .on_press(|s: &mut State| s.ask(Ask::Continue)),
+                .on_press(press_and_wait(|s| s.ask(Ask::Continue))),
         ),
     };
     let action = action.pt(if look.short { 4.0 } else { 10.0 });
@@ -501,7 +711,8 @@ fn help(look: Look, review: bool, challenge: bool) -> El {
     let item = |label: &str, key: &'static str, ask: Ask| {
         quiet(label)
             .key(key)
-            .on_press(move |s: &mut State| s.ask(ask.clone()))
+            .tab_index(3)
+            .on_press(press(move |s| s.ask(ask.clone())))
     };
     let first = [
         item("Travei", "stuck", Ask::Stuck),
@@ -509,7 +720,10 @@ fn help(look: Look, review: bool, challenge: bool) -> El {
     ];
     let second = [
         item("Quero ir mais fundo", "deeper", Ask::Deeper),
-        quiet("Parar por hoje").key("stop").on_press(State::stop),
+        quiet("Parar por hoje")
+            .key("stop")
+            .tab_index(3)
+            .on_press(press(State::stop)),
     ];
     let bar = if review {
         let [_, stop] = second;
