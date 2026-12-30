@@ -186,7 +186,9 @@ impl Store {
 
     fn from_connection(conn: Connection) -> Result<Self, StoreError> {
         conn.busy_timeout(BUSY_TIMEOUT)?;
-        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        // Deleted text is overwritten, so a removed material does not stay
+        // readable in the file.
+        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")?;
         migrate(&conn)?;
         conn.execute_batch(ADDITIONS)?;
         Ok(Store { conn })
@@ -1039,6 +1041,30 @@ mod tests {
         let reopened = Store::open(&path).unwrap();
         assert!(reopened.topic_exists("kept").unwrap());
         assert!(reopened.topic_exists("waited").unwrap());
+    }
+
+    #[test]
+    fn a_deleted_or_replaced_material_leaves_no_copy_in_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fio.db");
+        let holds = |mark: &str| {
+            let bytes = std::fs::read(&path).unwrap();
+            bytes
+                .windows(mark.len())
+                .any(|part| part == mark.as_bytes())
+        };
+        let store = Store::open(&path).unwrap();
+        let topic = store.ensure_topic("Diario", 1).unwrap();
+        // Long enough to need pages of its own, as a real text does.
+        store
+            .set_material(topic, &"primeiro-segredo ".repeat(2000))
+            .unwrap();
+        store
+            .set_material(topic, &"segundo-segredo ".repeat(10))
+            .unwrap();
+        assert!(!holds("primeiro-segredo"), "replaced text is still there");
+        store.delete_material("Diario").unwrap();
+        assert!(!holds("segundo-segredo"), "deleted text is still there");
     }
 
     #[test]

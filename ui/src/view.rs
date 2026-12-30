@@ -553,8 +553,10 @@ fn material_field(s: &State) -> El {
         s.reading_file().then_some("Abrindo o arquivo…"),
     ];
     for note in notes.into_iter().flatten() {
+        // Keyed, like what follows: a note that appears must not move focus.
         block = block.child(
             text(note.to_owned())
+                .key(format!("note-{note}"))
                 .role("status")
                 .font(SMALL)
                 .color(ink())
@@ -569,6 +571,7 @@ fn material_field(s: &State) -> El {
             } else {
                 "O texto vai para o Google junto com a aula, pelo Antigravity, usa a cota da sua conta e fica guardado neste computador para as próximas aulas deste assunto, até você apagar aqui."
             })
+                .key("material-privacy")
                 .font(SMALL)
                 .color(ink_faint())
                 .w_full()
@@ -576,6 +579,7 @@ fn material_field(s: &State) -> El {
         )
         .child(
             row()
+                .key("material-actions")
                 .gap(8.0)
                 .child(quiet("Abrir arquivo").key("open-file").on_press(open_file))
                 .child(quiet("Tirar material").key("drop-material").on_press(

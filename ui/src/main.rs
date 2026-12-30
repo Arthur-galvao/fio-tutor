@@ -162,7 +162,7 @@ mod tests {
     use std::time::Instant;
     use tutor_core::acp::AcpConfig;
     use tutor_core::agy::AgyError;
-    use tutor_core::lesson::{Home, Kind};
+    use tutor_core::lesson::{Home, Kind, Trouble};
     use tutor_core::store::Store;
     use tutor_core::tutor::{Agent, Tutor, system_clock};
 
@@ -1052,5 +1052,54 @@ mod tests {
         );
         rt.state.close().expect("the worker runs").join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn going_back_after_a_lesson_that_did_not_start_keeps_the_pasted_text() {
+        let mut rt = topic_page();
+        press(&mut rt, "topic");
+        rt.ime(rune::Ime::Commit("Juros".into()));
+        press(&mut rt, "use-material");
+        rt.ime(rune::Ime::Commit("Texto que demorei a juntar.".into()));
+        settle(&mut rt);
+        rt.state.receive(Reply::Trouble(Trouble {
+            title: "Sem resposta".into(),
+            body: "Tente de novo.".into(),
+        }));
+        settle(&mut rt);
+        press(&mut rt, "leave");
+        assert!(rt.state.trouble.is_none());
+        assert_eq!(rt.state.topic.text, "Juros");
+        assert_eq!(rt.state.material.text, "Texto que demorei a juntar.");
+        assert!(rt.state.material_open);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_as_text_says_what_to_do_instead() {
+        let dir = std::env::temp_dir().join(format!("fio-utf16-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // What Windows programs call "Unicode".
+        let path = dir.join("unicode.txt");
+        std::fs::write(&path, b"\xff\xfeo\x00i\x00").unwrap();
+        let mut rt = topic_page();
+        press(&mut rt, "use-material");
+        rt.state.load_material(path);
+        read(&mut rt);
+        let note = rt.state.material_note.expect("a note");
+        assert!(note.contains("cole"), "{note}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_note_about_a_file_keeps_the_focus_on_its_button() {
+        let mut rt = topic_page();
+        press(&mut rt, "use-material");
+        tab(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some("open-file"));
+        rt.state
+            .load_material(std::env::temp_dir().join("fio-no-such-file.txt"));
+        read(&mut rt);
+        assert!(rt.state.material_note.is_some());
+        assert_eq!(focused(&rt).as_deref(), Some("open-file"));
     }
 }

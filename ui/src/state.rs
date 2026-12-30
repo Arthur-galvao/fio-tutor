@@ -326,7 +326,9 @@ impl State {
             }
             Err(FileError::Unreadable) => Some("Não consegui abrir esse arquivo."),
             Err(FileError::TooBig) => Some("Esse arquivo é grande demais: o limite é 2 MB."),
-            Err(FileError::NotText) => Some("Não consegui ler esse arquivo como texto."),
+            Err(FileError::NotText) => Some(
+                "Não consegui ler esse arquivo como texto. Abra o arquivo, copie o texto e cole aqui.",
+            ),
             Err(FileError::Empty) => Some("Esse arquivo está vazio."),
         };
         true
@@ -388,11 +390,15 @@ impl State {
 
     /// Back to the first screen.
     pub fn leave(&mut self) {
+        // A lesson that never started keeps what was typed, for the next try.
+        let unstarted = self.trouble.is_some() && self.step.is_none();
         self.step = None;
         self.sky = None;
         self.trouble = None;
-        self.topic = TextEdit::new("");
-        self.drop_material();
+        if !unstarted {
+            self.topic = TextEdit::new("");
+            self.drop_material();
+        }
         self.page += 1;
         self.ask_instead(Ask::Home);
     }
